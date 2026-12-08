@@ -1,0 +1,29 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>small-vlc render</title>
+<style>
+  html,body { margin:0; padding:0; background:#000; overflow:hidden; }
+  canvas { display:block; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "/node_modules/three/build/three.module.js",
+    "three/addons/": "/node_modules/three/examples/jsm/",
+    "three/": "/node_modules/three/",
+    "3d-tiles-renderer": "/node_modules/3d-tiles-renderer/build/index.js",
+    "3d-tiles-renderer/core": "/node_modules/3d-tiles-renderer/build/index.core.js",
+    "3d-tiles-renderer/three": "/node_modules/3d-tiles-renderer/build/index.three.js",
+    "3d-tiles-renderer/plugins": "/node_modules/3d-tiles-renderer/build/index.plugins.js",
+    "3d-tiles-renderer/core/plugins": "/node_modules/3d-tiles-renderer/build/index.core-plugins.js",
+    "3d-tiles-renderer/three/plugins": "/node_modules/3d-tiles-renderer/build/index.three-plugins.js"
+  }
+}
+</script>
+</head>
+<body>
+<script type="module" src="/src/page/scene.mjs"></script>
+</body>
+</html>

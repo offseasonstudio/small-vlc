@@ -1,0 +1,22 @@
+{
+  "_nota": "Scelte della Fase 2. Il prompt e il seed vanno tenuti identici per ogni tile: e' l'unica leva che abbiamo sulla coerenza fra tile generati separatamente.",
+  "provider": "google",
+  "model": "gemini-nano-banana-2.1",
+  "modelName": "Nano Banana 2.1 (Gemini API diretta)",
+  "params": {
+    "resolution": "2K",
+    "aspect_ratio": "1:1",
+    "seed": 7,
+    "thinking_level": "HIGH"
+  },
+  "costPerTileUsd": 0.0252,
+  "prompt": "Redraw this oblique aerial photograph of a Mediterranean old town as a hand-painted illustrated map.\n\nAbsolute rule: the drawing must register exactly over the photograph. Every building, street, alley, courtyard, roof terrace and tree stays in precisely the same position, with the same footprint, the same height and the same roof shape. Do not move, add, remove, straighten or reimagine anything. Keep the same oblique viewing angle and the same shadow direction.\n\nStyle: warm hand-illustrated city map. Confident dark brown ink outlines on building edges and roof ridges. Flat gouache colour fills with soft shading. Terracotta and clay-red roof tiles, cream, ochre and pale pink walls, warm grey stone pavement. Stylised rounded tree canopies in two or three greens. Gentle, even daylight.\n\nEmpty streets: no cars, no buses, no people. No text, no labels, no borders, no watermark. Uniform illustration edge to edge, filling the whole square frame.",
+  "misurato": {
+    "allineamentoBordi": 0.936,
+    "scorrimentoGlobalePx2k": 0.0,
+    "disaccordoSovrapposizione": 43.5,
+    "disaccordoSovrapposizioneFoto": 9.9,
+    "_nota": "Il disaccordo fra due tile disegnati e' quasi tutto differenza di tono, non di geometria: vedi out/style-test/cucitura-zoom.jpg. Serve una normalizzazione del colore prima della ricucitura."
+  },
+  "_scelta": "Provati 2.1 e 3 sullo stesso tile. Il 3 non illustra: restituisce una foto appena stilizzata (99,7% di allineamento con la foto, che e' il sintomo). Il 2.1 di Google e' piu' fedele della stessa versione via Flora: 0 px di scorrimento contro 2, e tiene palme e arredi della piazza al loro posto."
+}

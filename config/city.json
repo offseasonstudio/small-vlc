@@ -1,0 +1,42 @@
+{
+  "name": "Small Valencia",
+  "_nota": "azimuth, tilt e mpp sono IRREVERSIBILI: cambiarli dopo i primi tile disegnati significa ridisegnare tutto.",
+
+  "anchor": { "lat": 39.4740, "lon": -0.3770, "alt": 0 },
+  "_anchor": "fra il Mercat Central e la Catedral, il cuore di Ciutat Vella",
+
+  "azimuth": 315,
+  "_azimuth": "la camera guarda a nord-ovest, quindi sta a sud-est: il mare e il porto in primo piano, la citta vecchia oltre",
+
+  "tilt": 45,
+  "mpp": 0.1,
+  "_mpp": "0.1 m/px sulla mappa disegnata = 10 pixel per metro",
+
+  "tile": {
+    "drawnPx": 2880,
+    "overlapPx": 192,
+    "renderPx": 2048
+  },
+  "_tile": "un tile copre 288 m di terreno: 2880 px disegnati a 0.1 m/px. La sovrapposizione di 192 px (19.2 m) e lo spazio in cui cercare la cucitura.",
+
+  "nadirMetersPerTile": 288,
+  "_nadir": "stesso lato del tile obliquo: cosi' height map e vista obliqua girano alla stessa risoluzione a terra (0.141 m/px) e il renderer sceglie per entrambe lo stesso livello di dettaglio. Con risoluzioni diverse le due mesh differiscono di poco, e quel poco diventa un veicolo nel posto sbagliato.",
+
+  "altRange": [-10, 90],
+  "_altRange": "quote da tenere nell inquadratura. Il Micalet sta a 51 m, l Edificio de Correos meno; 90 m copre con margine.",
+
+  "chunks": [
+    {
+      "id": "ciutat-vella",
+      "label": "Ciutat Vella",
+      "aoi": [
+        { "lat": 39.4800, "lon": -0.3790 },
+        { "lat": 39.4790, "lon": -0.3700 },
+        { "lat": 39.4700, "lon": -0.3690 },
+        { "lat": 39.4663, "lon": -0.3790 },
+        { "lat": 39.4700, "lon": -0.3860 },
+        { "lat": 39.4775, "lon": -0.3855 }
+      ]
+    }
+  ]
+}
