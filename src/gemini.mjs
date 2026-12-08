@@ -106,7 +106,10 @@ export async function pollBatch(key, name) {
   const r = await call(key, 'GET', `/v1beta/${name}`);
   const state = r.state ?? r.metadata?.state ?? 'SCONOSCIUTO';
   const dest  = r.dest ?? r.response ?? {};
-  return { state, dest, stats: r.batchStats ?? r.metadata?.batchStats, raw: r };
+  // la documentazione dice dest.fileName; l'API risponde response.responsesFile
+  // (e lo ripete in metadata.output). Si normalizza qui, una volta sola.
+  const resultsFile = dest.fileName ?? dest.responsesFile ?? r.metadata?.output?.responsesFile ?? null;
+  return { state, dest, resultsFile, stats: r.batchStats ?? r.metadata?.batchStats, raw: r };
 }
 
 /** scarica il JSONL dei risultati */

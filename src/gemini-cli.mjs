@@ -78,15 +78,15 @@ if (cmd === 'probe') {
 
 } else if (cmd === 'status') {
   const name = args[0] ?? (await fs.readFile(path.join(ROOT, 'out/batch-name.txt'), 'utf8')).trim();
-  const { state, dest, stats } = await pollBatch(key, name);
+  const { state, dest, stats, resultsFile } = await pollBatch(key, name);
   console.log(name, '->', state);
   if (stats) console.log('  ', JSON.stringify(stats));
-  if (dest?.fileName) console.log('   risultati nel file', dest.fileName);
+  if (resultsFile) console.log('   risultati nel file', resultsFile);
   if (dest?.inlinedResponses) console.log('   risultati in linea:', dest.inlinedResponses.length);
 
 } else if (cmd === 'fetch') {
   const name = args[0] ?? (await fs.readFile(path.join(ROOT, 'out/batch-name.txt'), 'utf8')).trim();
-  const { state, dest } = await pollBatch(key, name);
+  const { state, dest, resultsFile } = await pollBatch(key, name);
   // la documentazione dice JOB_STATE_*, l'API risponde BATCH_STATE_*: accetto entrambi
   if (!/_SUCCEEDED$/.test(state)) { console.log('non ancora pronto:', state); process.exit(1); }
   await fs.mkdir(ILL, { recursive: true });
@@ -94,7 +94,7 @@ if (cmd === 'probe') {
   if (dest.inlinedResponses) {
     items = dest.inlinedResponses.map((r, i) => ({ key: r.metadata?.key ?? String(i), ...r }));
   } else {
-    const txt = await downloadResults(key, dest.fileName);
+    const txt = await downloadResults(key, resultsFile);
     items = txt.trim().split('\n').map(l => JSON.parse(l));
   }
   let ok = 0, bad = 0;
