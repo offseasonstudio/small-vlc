@@ -62,12 +62,16 @@ const GENERE = { pedone: 0, auto: 1, bici: 2, patinete: 3 };
 const GENERI = ['pedone', 'auto', 'bici', 'patinete'];
 const LIVELLI = [1, 0.55, 0.25];
 
+const DA_SAGOME = 2.2;     // pixel per metro da cui auto e bici diventano volumi
+const DA_SAGOME_P = 3.2;   // le persone sono piccole: servono piu' pixel
+
 const CICLO_S = 70;
 const NASCITA_MS = 1200;            // dissolvenza in entrata/uscita
 const PASSO_MAX = 0.1;              // secondi: oltre, il passo si spezza
 
 export class Agenti {
-  constructor(rete, { scalaPopolazione = 1, aree = [], traffico = null } = {}) {
+  constructor(rete, { scalaPopolazione = 1, aree = [], traffico = null, sagome = null } = {}) {
+    this.sagome = sagome;                // volumi illustrati, da vicino (sagome.js)
     this.traffico = traffico;            // stato vero dei tratti, dal comune (traffico.js)
     this.rete = rete;
     this.C = rete.C;
@@ -438,6 +442,12 @@ export class Agenti {
     const r = this.rete, p = this._p, J = r.J;
     const pxM = 10 * scala;                         // pixel di finestra per metro, circa
     const persone = pxM > 0.8, biciVisibili = pxM > 0.5;
+    // da vicino ogni agente diventa un volume: si raccolgono qui e si
+    // dipingono in fondo, dal piu' lontano al piu' vicino
+    const S = this.sagome && pxM >= DA_SAGOME ? this.sagome : null;
+    const volumi = S ? (this._volumi ??= []) : null;
+    if (volumi) volumi.length = 0;
+    const DIR = S ? S.dir : 16;
     const o = suSchermo(0, 0), ox = o.x, oy = o.y;
     const lotti = this._lotti ??= new Map();
     for (const l of lotti.values()) l.length = 0;
@@ -460,6 +470,15 @@ export class Agenti {
       alfa *= visibilita(p.x, p.y, p.d);
       if (alfa < 0.05) continue;
       const liv = alfa > 0.7 ? 0 : alfa > 0.35 ? 1 : 2;
+      if (S && (g !== 0 || pxM >= DA_SAGOME_P)) {
+        const dir = (Math.round(Math.atan2(hn, he) / (Math.PI * 2) * DIR) % DIR + DIR) % DIR;
+        volumi.push(qy, qx, S.prendi(a.tipo, PALETTE[a.ci], g === 0 ? 0 : dir), alfa);
+        if (g !== 0 && alfa > 0.5) {
+          const m = TIPI[a.tipo].len / 2, de = he * m, dn = hn * m;
+          fari.push(qx, qy, (de * J.r0 + dn * J.r1) / J.mpp * scala, -(de * J.c0 + dn * J.c1) / J.mpp * scala, g === 1 ? 1 : 2);
+        }
+        continue;
+      }
       const l = lotto((g * 64 + a.ci) * 4 + liv);
       if (g === 0) { l.push(qx, qy); continue; }
       // mezzo veicolo in avanti, da metri di pianta a pixel di finestra
@@ -480,6 +499,7 @@ export class Agenti {
         if (a.muore) alfa = Math.min(alfa, Math.max(0, 1 - (adesso - a.muore) / NASCITA_MS));
         alfa *= visibilita(p.x, p.y, p.d);
         if (alfa < 0.05) continue;
+        if (S && pxM >= DA_SAGOME_P) { volumi.push(qy, qx, S.prendi('pedone', PALETTE[a.ci], 0), alfa); continue; }
         lotto(a.ci * 4 + (alfa > 0.7 ? 0 : alfa > 0.35 ? 1 : 2)).push(qx, qy);
       }
     }
@@ -509,6 +529,24 @@ export class Agenti {
       ctx.lineCap = g === 1 ? 'butt' : 'round';
       if (g === 1 && pxM > 0.6) { ctx.strokeStyle = '#1c1612'; ctx.lineWidth = larg + 1.4; ctx.stroke(); }
       ctx.strokeStyle = col; ctx.lineWidth = larg; ctx.stroke();
+    }
+
+    if (volumi && volumi.length) {
+      /*
+       * Ordine di disegno: dall'alto dello schermo verso il basso. In questa
+       * camera un punto piu' in basso e' piu' vicino, quindi va sopra; cosi'
+       * due auto accostate si sovrappongono nel verso giusto.
+       */
+      const n = volumi.length / 4, ordine = this._ordine ??= [];
+      ordine.length = n;
+      for (let i = 0; i < n; i++) ordine[i] = i;
+      ordine.sort((a, b) => volumi[a * 4] - volumi[b * 4]);
+      const sc = pxM / S.ref;
+      for (let i = 0; i < n; i++) {
+        const j = ordine[i] * 4, s = volumi[j + 2];
+        ctx.globalAlpha = volumi[j + 3];
+        ctx.drawImage(s.c, volumi[j + 1] - s.ax * sc, volumi[j] - s.ay * sc, s.w * sc, s.h * sc);
+      }
     }
     ctx.restore();
   }

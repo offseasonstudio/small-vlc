@@ -18,12 +18,14 @@
  * il tasto T, che fa scorrere un giorno in due minuti.
  */
 import { sole, luce } from './sole.js';
+import { trovaFinestre } from './finestre.js';
 
 const MADRID = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Madrid', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' });
 const LAPSO = 720;                                  // un giorno in due minuti
 
 export class Notte {
-  constructor(rete, { tinta, luci, ora = null }) {
+  constructor(rete, { tinta, luci, ora = null, finestre = null }) {
+    this.fin = finestre;                            // { frame, dmeta, depth, suolo } per trovaFinestre
     this.rete = rete;
     this.tinta = tinta;
     this.tela = luci;
@@ -37,6 +39,7 @@ export class Notte {
       faro: this._alone([255, 244, 214]),
       stop: this._alone([255, 60, 40]),
     };
+    this.CALORI = [[255, 246, 226], [255, 226, 160], [255, 198, 116], [246, 170, 96]];
     this.stato = this.aggiorna(Date.now());
   }
 
@@ -125,6 +128,45 @@ export class Notte {
     return c;
   }
 
+  /*
+   * Le finestre: 79.000 punti. Disegnarli uno per uno a ogni fotogramma non si
+   * puo', quindi si cuociono anche loro, su uno strato a 1,5 px per metro: le
+   * finestre distano 3 m, cioe' 4,5 px, e restano distinte. Da vicino lo strato
+   * si ingrandisce e sfuma, il che per una luce accesa va benissimo. Le poche
+   * centinaia che si accendono e si spengono mentre guardi sono escluse dallo
+   * strato e disegnate a parte, nitide.
+   */
+  _creaFinestre(visibilita) {
+    const K = 0.15;
+    const F = this._finestre = trovaFinestre(this.fin);
+    const c = document.createElement('canvas');
+    c.width = Math.ceil(this.rete.g.W * K); c.height = Math.ceil(this.rete.g.H * K);
+    const x = c.getContext('2d');
+    x.globalCompositeOperation = 'lighter';
+    const vive = [];
+    for (let i = 0; i < F.x.length; i++) {
+      // una facciata e' sempre girata verso di noi: se e' coperta da un altro
+      // edificio, la finestra non si vede
+      if (visibilita(F.x[i], F.y[i], F.d[i]) < 0.9) continue;
+      if (F.dinamica[i]) { vive.push(F.x[i], F.y[i], F.d[i], F.calore[i], (F.x[i] * 7 + F.y[i] * 13) % 997); continue; }
+      const [r, g, b] = this.CALORI[F.calore[i]];
+      x.fillStyle = `rgb(${r},${g},${b})`;
+      x.globalAlpha = 0.55 + 0.45 * ((F.calore[i] * 97) % 7) / 7;   // non tutte accese allo stesso modo
+      x.fillRect(F.x[i] * K - 0.8, F.y[i] * K - 0.8, 1.6, 1.6);
+    }
+    this._vive = Float32Array.from(vive);
+    this._strFin = c; this._KF = K;
+    return c;
+  }
+
+  /** quante finestre sono accese a quest'ora: il quartiere va a dormire */
+  _quotaFinestre(ora) {
+    const [h, m] = ora.split(':').map(Number), t = h + m / 60;
+    const C = [.25, .12, .06, .04, .04, .06, .18, .40, .45, .35, .30, .30, .30, .30, .30, .32, .45, .70, .95, 1, 1, 1, .85, .55];
+    const a = C[Math.floor(t) % 24], b = C[(Math.floor(t) + 1) % 24];
+    return a + (b - a) * (t % 1);
+  }
+
   misura(w, h, dpr) {
     this.tela.width = Math.round(w * dpr); this.tela.height = Math.round(h * dpr);
     this.tela.style.width = `${w}px`; this.tela.style.height = `${h}px`;
@@ -150,6 +192,25 @@ export class Notte {
     const strato = this._strato ?? this._creaStrato(visibilita);
     ctx.globalAlpha = n * (pxM < 0.25 ? 0.45 : pxM < 0.6 ? 0.65 : 0.8);   // da lontano migliaia di aloni si impastano
     ctx.drawImage(strato, o.x, o.y, strato.width / this._K * s, strato.height / this._K * s);
+
+    // finestre accese
+    if (this.fin) {
+      const str = this._strFin ?? this._creaFinestre(visibilita);
+      ctx.globalAlpha = n * this._quotaFinestre(this.stato.ora) * 0.6;
+      ctx.drawImage(str, o.x, o.y, str.width / this._KF * s, str.height / this._KF * s);
+      // quelle che si accendono e si spengono mentre guardi
+      const V = this._vive, q = this.stato.ora, t = Date.now() / 1000, rr = Math.max(1, 0.45 * pxM);
+      for (let i = 0; i < V.length; i += 5) {
+        // ognuna ha il suo ritmo: un ciclo di qualche minuto, con la sua fase
+        if (Math.sin(t / 90 + V[i + 4]) < 0.15) continue;
+        const x = o.x + V[i] * s, y = o.y + V[i + 1] * s;
+        if (x < 0 || y < 0 || x > w || y > h) continue;
+        const [cr, cg, cb] = this.CALORI[V[i + 3]];
+        ctx.fillStyle = `rgb(${cr},${cg},${cb})`;
+        ctx.globalAlpha = n * this._quotaFinestre(q) * 0.8;
+        ctx.fillRect(x - rr, y - rr, 2 * rr, 2 * rr);
+      }
+    }
 
     // fari davanti, luci rosse dietro
     if (pxM > 0.25) {

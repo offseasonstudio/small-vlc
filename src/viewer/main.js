@@ -12,6 +12,7 @@ import { Rete } from './rete.js';
 import { Agenti } from './agenti.js';
 import { Notte } from './notte.js';
 import { Traffico, NOMI as NOMI_TRAFFICO } from './traffico.js';
+import { Sagome, DIR as DIR_SAGOME } from './sagome.js';
 
 const q = (s) => document.querySelector(s);
 
@@ -110,7 +111,9 @@ const rete = new Rete(grafo, geo);
 const transit = new Transit(geo, suolo, rete);
 const parametri = new URLSearchParams(location.search);
 const traffico = new Traffico(rete, geo, grafo.bbox);
-const agenti = new Agenti(rete, { scalaPopolazione: Number(parametri.get('folla') ?? 1), aree, traffico });
+const sagome = new Sagome(rete.J);
+sagome.dir = DIR_SAGOME;
+const agenti = new Agenti(rete, { scalaPopolazione: Number(parametri.get('folla') ?? 1), aree, traffico, sagome });
 traffico.alCambio = () => agenti.ripesaAuto();
 traffico.avvia();
 setInterval(() => {
@@ -121,7 +124,8 @@ setInterval(() => {
   el.title = `${c[0]} tratti fluidi, ${c[1]} densi, ${c[2]} congestionati, ${c[3]} chiusi, ${c[4]} senza dati; ` +
     `${traffico.agganciati} archi del grafo agganciati. Aggiornato alle ${new Date(traffico.quando).toLocaleTimeString('it-IT')}`;
 }, 1000);
-const notte = new Notte(rete, { tinta: q('#tinta'), luci: q('#luci'), ora: parametri.get('ora') });
+const notte = new Notte(rete, { tinta: q('#tinta'), luci: q('#luci'), ora: parametri.get('ora'),
+  finestre: { frame: geo, dmeta, depth: depthGriglia, suolo } });
 addEventListener('keydown', (ev) => {
   if (ev.key === 't' || ev.key === 'T') { notte.lapso = !notte.lapso; if (!notte.lapso) notte.sfasamento = parametri.get('ora') ? notte.sfasamento : 0; }
 });
@@ -259,6 +263,24 @@ function disegna() {
       if (ang !== null && vis > 0.5) fari.push(e.x, e.y, Math.cos(ang) * 60 * s, Math.sin(ang) * 60 * s, 1); }
     const col = COLORE_LINEA(v.linea);
     const r = Math.max(3.2, Math.min(9, lungo * 0.42));
+    const ang = transit.verso(v, adesso);
+    const pxM = 10 * s;
+
+    if (pxM >= 2.2 && ang !== null) {
+      // da vicino il bus e' un volume come le auto, con sopra il numero della linea
+      const dir = (Math.round(ang / (Math.PI * 2) * DIR_SAGOME) % DIR_SAGOME + DIR_SAGOME) % DIR_SAGOME;
+      sagome.dipingi(ctx, 'bus', col, dir, e.x, e.y, pxM);
+      if (grande && vis > 0.5) {
+        ctx.font = '600 11px ui-sans-serif,system-ui,sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.lineWidth = 3; ctx.strokeStyle = '#17140fdd';
+        ctx.strokeText(v.linea, e.x, e.y - 14 - pxM * 3.2);
+        ctx.fillStyle = '#efe7db';
+        ctx.fillText(v.linea, e.x, e.y - 14 - pxM * 3.2);
+      }
+      ctx.globalAlpha = 1;
+      continue;
+    }
 
     // alone, perche' sul disegno caldo un punto saturo sparisce
     ctx.beginPath();
@@ -275,7 +297,6 @@ function disegna() {
     ctx.stroke();
 
     // direzione di marcia
-    const ang = transit.verso(v);
     if (ang !== null && grande && vis > 0.5) {
       // l'angolo e' in pixel di mappa: la vista non ruota, sullo schermo e' lo stesso
       const a2 = ang;
