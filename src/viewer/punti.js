@@ -72,7 +72,16 @@ export class Punti {
     this.aperto = p;
     const s = this.scheda;
     const g = GRADI[p.grado];
-    const w = p.wiki;
+    const w = p.wiki, f = p.fatti;
+    // i fatti di Wikidata, in righe brevi: quando, stile, chi l'ha fatto
+    const fatti = f ? [
+      f.quando && ['quando', f.quando.replace(/^del /, '').replace(/^degli /, '')],
+      f.stili?.length && ['stile', f.stili.join(', ')],
+      f.architetti?.length && [f.architetti.length > 1 ? 'architetti' : 'architetto', f.architetti.join(', ')],
+    ].filter(Boolean) : [];
+    const fonte = !w ? '' : w.composta
+      ? `<a href="${w.url}" target="_blank" rel="noopener" title="frase composta dai dati di Wikidata">Wikidata &#8599;</a>`
+      : `<a href="${w.url}" target="_blank" rel="noopener">Wikipedia (${w.lingua}) &#8599;</a>`;
     s.innerHTML = `
       <button data-chiudi aria-label="chiudi">&times;</button>
       ${w?.foto ? `<img src="${w.foto}" alt="">` : ''}
@@ -80,10 +89,13 @@ export class Punti {
       <div class="specie">
         <i style="background:${COLORI[p.cat]}"></i>${NOMI_CAT[p.cat]}
         ${g ? `<b title="${g[1]}">${g[0]}</b>` : ''}
+        ${f?.unesco ? '<b title="Patrimonio dell\u2019umanit\u00e0">UNESCO</b>' : ''}
       </div>
-      ${w?.testo ? `<p>${esc(w.testo)}</p>` : '<p class="muto">Il comune lo elenca fra i monumenti del percorso turistico, ma non ne resta una descrizione libera.</p>'}
+      ${fatti.length ? `<dl>${fatti.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : ''}
+      ${w?.testo && !(w.composta && fatti.length) ? `<p>${esc(w.testo)}</p>` : ''}
+      ${!w?.testo && !fatti.length ? '<p class="muto">Il comune lo elenca fra i monumenti del percorso turistico, ma non ne resta una descrizione libera.</p>' : ''}
       <div class="piede">
-        ${w ? `<a href="${w.url}" target="_blank" rel="noopener">Wikipedia (${w.lingua}) &#8599;</a>` : ''}
+        ${fonte}
         <span>${p.h >= 2 ? `tetto a ${Math.round(p.h)} m` : 'a livello della strada'}</span>
       </div>`;
     s.classList.add('visibile');

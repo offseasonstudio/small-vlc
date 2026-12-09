@@ -104,22 +104,25 @@ function tutela(e, n, features) {
 }
 
 /** la categoria, dal nome: decide l'icona e il colore del marcatore */
+// Si confronta senza accenti: Wikidata ha etichette come "Esglèsia", con
+// l'accento sbagliato, che con gli accenti non sarebbero mai una chiesa.
 const CATEGORIE = [
-  [/^(CATEDRAL|BASÍLICA|BASILICA|REIAL BASÍLICA)/, 'catedral'],
-  [/ESGLÉSIA|IGLESIA|ERMITA|CAPELLA|PARRÒQUIA/, 'chiesa'],
+  [/^(CATEDRAL|BASILICA|REIAL BASILICA)/, 'catedral'],
+  [/ESGLESIA|IGLESIA|ERMITA|CAPELLA|PARROQUIA/, 'chiesa'],
   [/CONVENT|MONESTIR|MONASTERIO|SEMINARI|COL·LEGI DEL PATRIARCA/, 'convento'],
   [/^TORRE|^PORTAL|MURALLA|^PORTA /, 'torre'],
   [/^PONT|^PUENTE/, 'ponte'],
   [/^MUSEU|^MUSEO|^GALERIA/, 'museo'],
   [/^MERCAT|^MERCADO|^LLOTJA|^LONJA/, 'mercato'],
-  [/^TEATRE|^TEATRO|^CINEMA|^PALAU DE LA MÚSICA|ATENEU/, 'teatro'],
-  [/^JARDÍ|^JARDIN|^PARC|^HORT/, 'giardino'],
-  [/^PLAÇA|^PLAZA/, 'piazza'],
+  [/^TEATRE|^TEATRO|^CINEMA|^PALAU DE LA MUSICA|ATENEU/, 'teatro'],
+  [/^JARDI|^PARC|^HORT/, 'giardino'],
+  [/^PLACA|^PLAZA/, 'piazza'],
   [/^PALAU|^PALACIO/, 'palazzo'],
-  [/^ESTACIÓ|^ESTACION/, 'stazione'],
+  [/^ESTACIO/, 'stazione'],
   [/^CASA|^EDIFICI|^FINCA/, 'casa'],
 ];
-const categoria = (nome) => CATEGORIE.find(([re]) => re.test(nome))?.[1] ?? 'altro';
+const senzaAccenti = (t) => t.normalize('NFD').replace(/\p{M}/gu, '').toUpperCase();
+const categoria = (nome) => CATEGORIE.find(([re]) => re.test(senzaAccenti(nome)))?.[1] ?? 'altro';
 
 /** il nome del comune e' tutto maiuscolo: lo si rende leggibile */
 const MINUSCOLE = new Set(['de', 'del', 'dels', 'de la', 'la', 'el', 'els', 'les', 'i', 'o', 'a', 'al', 'd', 'en', 'y', 'las', 'los']);
@@ -177,7 +180,8 @@ const STESSA = {
   bartomeu: 'bartolome', esteve: 'esteban', caterina: 'catalina', creu: 'cruz',
   domenec: 'domingo', agusti: 'agustin', llorenc: 'lorenzo', vicent: 'vicente',
   jaume: 'jaime', pere: 'pedro', josep: 'jose', felip: 'felipe',
-  comte: 'conde', torres: 'torre', hort: 'huerto',
+  comte: 'conde', comtes: 'conde', condes: 'conde', marquesos: 'marques', marqueses: 'marques',
+  marquesa: 'marques', bertomeu: 'bartolome', torres: 'torre', hort: 'huerto',
   estacio: 'estacion', teatre: 'teatro', ateneu: 'ateneo', banys: 'banos', ciutat: 'ciudad',
 };
 const parole = (s) => new Set(normale(s).split(' ')
@@ -202,8 +206,55 @@ const parole = (s) => new Set(normale(s).split(' ')
 const COMUNI = new Set(['iglesia', 'palacio', 'torre', 'puente', 'convento', 'monasterio', 'museo',
   'mercado', 'lonja', 'plaza', 'jardin', 'casa', 'edificio', 'calle', 'real', 'san', 'santa',
   'santos', 'catedral', 'portal', 'porta', 'ermita', 'capella', 'antic', 'antiguo', 'parroquial', 'ciudad',
-  'valencia', 'estacion', 'teatro', 'huerto', 'marques', 'conde', 'nueva', 'nuevo', 'viejo', 'vieja']);
+  'valencia', 'valenciana', 'valenciano', 'estacion', 'teatro', 'huerto', 'marques', 'conde', 'nueva', 'nuevo', 'viejo', 'vieja']);
 const distintive = (s) => new Set([...parole(s)].filter((w) => !COMUNI.has(w)));
+/*
+ * L'esame delle parole distintive, in una funzione sola per Wikipedia e
+ * Wikidata. Se l'articolo non ne ha nessuna ("Plaça del Mercat": piazza e
+ * mercato sono vocabolario comune) non c'e' niente che distingua, e allora
+ * si chiede che le parole siano esattamente le stesse.
+ */
+const senzaCitta = (set) => new Set([...set].filter((w) => w !== 'valencia'));
+const senzaParentesi = (t) => t.replace(/\s*\(.*?\)/g, '');
+/**
+ * @returns un punteggio (piu' alto = migliore) o null se l'articolo e' da
+ *          respingere. Due vie d'accesso:
+ *
+ *  A. le parole distintive dell'ARTICOLO tornano nel monumento (vedi sopra).
+ *
+ *  B. tutte le parole del MONUMENTO tornano nell'articolo, e l'oggetto sta
+ *     entro 30 m. Serve per i monumenti piu' importanti, che il comune chiama
+ *     col nome breve: "Catedral", "Llotja", "Basílica". Per la via A non
+ *     hanno niente di distintivo; ma "Llotja" sta tutta dentro "Llotja de la
+ *     Seda", a 7 m. Se il nome breve e' fatto solo di vocabolario comune
+ *     serve anche la stessa specie, altrimenti "Catedral" finirebbe
+ *     sull'Arxiu de la Catedral, a 24 m.
+ */
+function esame(nomeMonumento, nomeArticolo, dist, stessaSpecie) {
+  const ad = distintive(nomeArticolo), pd = distintive(nomeMonumento);
+  // A
+  if (stessaSpecie) {
+    if (!ad.size) {
+      const a = senzaCitta(parole(nomeArticolo)), b = senzaCitta(parole(nomeMonumento));
+      if (a.size && a.size === b.size && [...a].every((w) => b.has(w))) return 1000 - dist;
+    } else {
+      let tornano = 0, mancano = 0;
+      for (const w of ad) { if ([...pd].some((v) => quasi(v, w))) tornano++; else mancano++; }
+      // una sola parola che torna deve tornare da sola: con una che torna e
+      // una che manca passava l'Església del Miracle sull'articolo di Sant
+      // Joan de l'Hospital, perche' avevano in comune solo "hospital"
+      if (tornano >= 1 && mancano <= (tornano >= 2 ? 1 : 0)) return tornano * 1000 - mancano * 400 - dist;
+    }
+  }
+  // B
+  if (dist <= 30) {
+    const m = senzaCitta(parole(senzaParentesi(nomeMonumento))), a = parole(nomeArticolo);
+    const tutte = m.size && [...m].every((w) => [...a].some((v) => quasi(v, w)));
+    const distintivo = [...distintive(senzaParentesi(nomeMonumento))].length > 0;
+    if (tutte && (distintivo || stessaSpecie)) return 500 - dist;
+  }
+  return null;
+}
 /** due parole quasi uguali: Bertomeu e Bartomeu sono lo stesso santo */
 function quasi(a, b) {
   if (a === b) return true;
@@ -279,21 +330,12 @@ if (conWiki && punti.length) {
     try { arts = await geocerca(lingua, lat0, lon0, 2500); } catch (e) { passo(`wikipedia ${lingua}: ${e.message}`); continue; }
     const abbinati = new Map();                           // titolo -> [punti]
     for (const p of resto) {
-      const pd = distintive(p.nome);
-      let best = null, bestPunti = 0;
+      let best = null, bestPunti = -Infinity;
       for (const a of arts) {
         const dist = Math.hypot((a.lat - p.lat) * 111_320, (a.lon - p.lon) * 111_320 * Math.cos(p.lat * Math.PI / 180));
         if (dist > 220) continue;
-        if (categoria(a.title.toUpperCase()) !== p.cat) continue;    // stessa specie
-        const ad = distintive(a.title);
-        if (!ad.size) continue;
-        let tornano = 0, mancano = 0;
-        for (const w of ad) { if ([...pd].some((v) => quasi(v, w))) tornano++; else mancano++; }
-        // una sola parola che torna deve tornare da sola: con una che torna e
-        // una che manca passava l'Església del Miracle sull'articolo di Sant
-        // Joan de l'Hospital, perche' avevano in comune solo "hospital"
-        if (tornano < 1 || mancano > (tornano >= 2 ? 1 : 0)) continue;
-        const punteggio = tornano * 1000 - mancano * 400 - dist;
+        const punteggio = esame(p.nome, a.title.replace(/\s*\(.*\)$/, ''), dist, categoria(a.title) === p.cat);
+        if (punteggio === null) continue;
         if (punteggio > bestPunti) { bestPunti = punteggio; best = a.title; }
       }
       if (best) { if (!abbinati.has(best)) abbinati.set(best, []); abbinati.get(best).push(p); }
@@ -311,6 +353,177 @@ if (conWiki && punti.length) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Wikidata: i fatti. Wikipedia racconta, ma solo per i monumenti che hanno un
+// articolo; Wikidata ha la scheda anagrafica anche di molti che non ce l'hanno:
+// anno, architetto, stile, tutela, una foto. Serve per due cose:
+//   - aggiungere i fatti anche alle schede che hanno gia' il testo;
+//   - dare una scheda ai monumenti che non ne avevano, componendo una frase
+//     da quei fatti. Si dice nella scheda che la frase e' composta, non scritta.
+// La risposta si conserva in out/<chunk>/rete/wikidata.json: rifare i punti
+// non deve costare un'interrogazione. --wikidata la rinnova.
+// ---------------------------------------------------------------------------
+const cacheWd = path.join('out', chunk, 'rete', 'wikidata.json');
+async function wikidata() {
+  if (!process.argv.includes('--wikidata')) {
+    try { return JSON.parse(await fs.readFile(cacheWd, 'utf8')); } catch { /* si chiede */ }
+  }
+  const lat0 = punti.reduce((s2, p) => s2 + p.lat, 0) / punti.length;
+  const lon0 = punti.reduce((s2, p) => s2 + p.lon, 0) / punti.length;
+  const q = `
+SELECT ?item ?ca ?es ?coord ?inception ?prec ?archLabel ?styleLabel ?herLabel ?image ?caWiki ?esWiki WHERE {
+  SERVICE wikibase:around { ?item wdt:P625 ?coord . bd:serviceParam wikibase:center "Point(${lon0} ${lat0})"^^geo:wktLiteral . bd:serviceParam wikibase:radius "2" . }
+  OPTIONAL { ?item rdfs:label ?ca FILTER(lang(?ca)="ca") }
+  OPTIONAL { ?item rdfs:label ?es FILTER(lang(?es)="es") }
+  OPTIONAL { ?item p:P571/psv:P571 [ wikibase:timeValue ?inception ; wikibase:timePrecision ?prec ] }
+  OPTIONAL { ?item wdt:P84 ?arch }
+  OPTIONAL { ?item wdt:P149 ?style }
+  OPTIONAL { ?item wdt:P1435 ?her }
+  OPTIONAL { ?item wdt:P18 ?image }
+  OPTIONAL { ?caWiki schema:about ?item; schema:isPartOf <https://ca.wikipedia.org/> }
+  OPTIONAL { ?esWiki schema:about ?item; schema:isPartOf <https://es.wikipedia.org/> }
+  SERVICE wikibase:label { bd:serviceParam wikibase:language "it,ca,es,en". }
+}`;
+  let j = null;
+  for (let tentativo = 1; tentativo <= 4 && !j; tentativo++) {
+    const r = await fetch('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q),
+      { headers: { 'User-Agent': UA, Accept: 'application/sparql-results+json' }, signal: AbortSignal.timeout(90_000) });
+    if (r.ok) j = await r.json();
+    else { passo(`  wikidata: HTTP ${r.status}, aspetto (${tentativo}/4)`); await attendi(5000 * tentativo); }
+  }
+  if (!j) return [];
+  // una riga per combinazione di valori: si ripiegano per elemento
+  const el = new Map();
+  for (const b of j.results.bindings) {
+    const id = b.item.value.split('/').pop();
+    let it = el.get(id);
+    if (!it) {
+      const [lon, lat] = b.coord.value.match(/-?[\d.]+/g).map(Number);
+      el.set(id, (it = { id, ca: b.ca?.value ?? null, es: b.es?.value ?? null, lat, lon,
+        anno: null, prec: 0, architetti: [], stili: [], tutele: [], foto: b.image?.value ?? null,
+        caWiki: b.caWiki?.value ?? null, esWiki: b.esWiki?.value ?? null }));
+    }
+    if (b.inception) {
+      const y = parseInt(b.inception.value, 10), pr = Number(b.prec?.value ?? 9);
+      if (Number.isFinite(y) && (it.anno === null || y < it.anno)) { it.anno = y; it.prec = pr; }
+    }
+    for (const [k, f] of [['architetti', 'archLabel'], ['stili', 'styleLabel'], ['tutele', 'herLabel']]) {
+      const v = b[f]?.value;
+      // un'etichetta che e' un codice Q vuol dire nessuna etichetta: si scarta
+      if (v && !/^Q\d+$/.test(v) && !/^https?:/.test(v) && !it[k].includes(v)) it[k].push(v);
+    }
+  }
+  const elenco = [...el.values()];
+  await fs.writeFile(cacheWd, JSON.stringify(elenco));
+  return elenco;
+}
+
+const titoloDa = (url) => url ? decodeURIComponent(url.split('/wiki/')[1] ?? '').replace(/_/g, ' ') : null;
+
+/** l'anno come lo direbbe una persona: con la precisione che Wikidata dichiara */
+function quando(anno, prec) {
+  if (anno === null) return null;
+  if (prec <= 7) {                                    // secolo
+    const sec = Math.floor((anno - 1) / 100) + 1;
+    const R = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX', 'XXI'];
+    return `del ${R[sec] ?? sec} secolo`;
+  }
+  if (prec === 8) return `degli anni ${anno - (anno % 10)}`;
+  return `del ${anno}`;
+}
+
+const NOME_IT = {
+  catedral: 'Cattedrale', chiesa: 'Chiesa', convento: 'Convento', torre: 'Torre', ponte: 'Ponte',
+  piazza: 'Piazza', giardino: 'Giardino', mercato: 'Mercato', museo: 'Museo', teatro: 'Teatro',
+  stazione: 'Stazione', palazzo: 'Palazzo', casa: 'Edificio', altro: 'Monumento',
+};
+
+if (conWiki && punti.length) {
+  const wd = await wikidata();
+  passo(`wikidata: ${wd.length} elementi georiferiti nella zona`);
+
+  // 1) chi ha gia' un articolo si aggancia per titolo: e' lo stesso oggetto,
+  //    non serve indovinare
+  const perTitolo = new Map();
+  for (const it of wd) {
+    if (it.caWiki) perTitolo.set(`ca|${titoloDa(it.caWiki)}`, it);
+    if (it.esWiki) perTitolo.set(`es|${titoloDa(it.esWiki)}`, it);
+  }
+  const usati = new Set();
+  let perArticolo = 0, perNome = 0;
+  for (const p of punti) {
+    if (!p.wiki) continue;
+    const it = perTitolo.get(`${p.wiki.lingua}|${p.wiki.titolo}`);
+    if (it && !usati.has(it.id)) { p.wd = it; usati.add(it.id); perArticolo++; }
+  }
+
+  // 2) gli altri per nome, con le stesse regole di Wikipedia: stessa specie,
+  //    parole distintive che tornano, e in piu' entro 150 m (le coordinate di
+  //    Wikidata sono buone)
+  for (const p of punti) {
+    if (p.wd) continue;
+    let best = null, bestPunti = -Infinity;
+    for (const it of wd) {
+      if (usati.has(it.id)) continue;
+      const dist = Math.hypot((it.lat - p.lat) * 111_320, (it.lon - p.lon) * 111_320 * Math.cos(p.lat * Math.PI / 180));
+      if (dist > 150) continue;
+      for (const nome of [it.ca, it.es]) {
+        if (!nome) continue;
+        const punteggio = esame(p.nome, nome.replace(/\s*\(.*\)$/, ''), dist, categoria(nome) === p.cat);
+        if (punteggio === null) continue;
+        if (punteggio > bestPunti) { bestPunti = punteggio; best = it; }
+      }
+    }
+    if (best) { p.wd = best; usati.add(best.id); perNome++; }
+  }
+  passo(`wikidata: ${perArticolo} agganciati per articolo, ${perNome} per nome`);
+
+  // 3) un elemento di Wikidata puo' avere un articolo che la ricerca per
+  //    vicinanza non aveva trovato: si va a prendere
+  for (const lingua of ['ca', 'es']) {
+    const mancanti = punti.filter((p) => !p.wiki && p.wd?.[`${lingua}Wiki`]);
+    if (!mancanti.length) continue;
+    const info = await schede(lingua, mancanti.map((p) => titoloDa(p.wd[`${lingua}Wiki`])));
+    let n = 0;
+    for (const p of mancanti) {
+      const t = titoloDa(p.wd[`${lingua}Wiki`]);
+      const i = info.get(t);
+      if (i?.testo) { p.wiki = { lingua, titolo: t, ...i }; n++; }
+    }
+    passo(`wikidata -> wikipedia ${lingua}: ${n} articoli in piu'`);
+  }
+
+  // 4) i fatti, per tutti quelli agganciati; e una frase per chi non ha testo
+  let composte = 0;
+  for (const p of punti) {
+    const it = p.wd; delete p.wd;
+    if (!it) continue;
+    const unesco = it.tutele.some((t) => /umanit|humanit|world heritage|patrimoni mundial/i.test(t));
+    p.fatti = {
+      wikidata: it.id,
+      quando: quando(it.anno, it.prec),
+      architetti: it.architetti.slice(0, 3),
+      stili: it.stili.slice(0, 2),
+      unesco,
+    };
+    if (!p.fatti.quando && !p.fatti.architetti.length && !p.fatti.stili.length && !unesco) delete p.fatti.quando;
+    if (p.wiki) { if (!p.wiki.foto && it.foto) p.wiki.foto = it.foto; continue; }
+    const pezzi = [];
+    const nome = NOME_IT[p.cat];
+    let frase = nome;
+    if (p.fatti.stili.length) frase += ` in stile ${p.fatti.stili.join(' e ')}`;
+    if (p.fatti.quando) frase += ` ${p.fatti.quando}`;
+    if (p.fatti.architetti.length) frase += `, opera di ${p.fatti.architetti.join(', ').replace(/, ([^,]*)$/, ' e $1')}`;
+    if (frase !== nome) pezzi.push(`${frase}.`);
+    if (unesco) pezzi.push('Patrimonio dell’umanità UNESCO.');
+    if (!pezzi.length && !it.foto) continue;            // niente da dire: niente scheda
+    p.wiki = { lingua: 'wikidata', titolo: it.ca ?? it.es, testo: pezzi.join(' '), composta: true,
+      foto: it.foto, url: `https://www.wikidata.org/wiki/${it.id}` };
+    composte++;
+  }
+  passo(`wikidata: ${punti.filter((p) => p.fatti).length} schede con i fatti, ${composte} composte da zero`);
+}
+
 // Le foto si scaricano qui, una volta, invece di farle chiedere al browser a
 // upload.wikimedia.org ogni volta che qualcuno apre una scheda: l'app resta
 // tutta in locale e Wikimedia non si ritrova un sito che le tira le immagini.
@@ -324,7 +537,10 @@ for (const p of punti) {
     await fs.access(dove);
   } catch {
     try {
-      const r = await fetch(p.wiki.foto, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(30_000) });
+      // le foto di Wikidata sono l'originale su Commons, anche di 20 MB: si
+      // chiede una miniatura alla stessa larghezza di quelle di Wikipedia
+      const url = /commons\.wikimedia\.org\/wiki\/Special:FilePath/.test(p.wiki.foto) ? `${p.wiki.foto}?width=480` : p.wiki.foto;
+      const r = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(30_000) });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       await fs.writeFile(dove, Buffer.from(await r.arrayBuffer()));
       scaricate++;
