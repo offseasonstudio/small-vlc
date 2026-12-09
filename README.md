@@ -345,3 +345,69 @@ Due trabocchetti trovati e risolti:
 Risultato sui tile fotografici: 48 giunzioni, disaccordo medio lungo i tagli
 **3,3 / 255**, mappa 18816 x 13440, piramide di 16 livelli, 5294 tile, 102 MB.
 Visualizzatore in `out/viewer-color/`.
+
+---
+
+## Fase 4 — la proiezione nel browser, e i bus vivi
+
+Il viewer sta in `src/viewer/` (servito a caldo da `src/serve.mjs`, che fa anche
+da proxy sul feed EMT). I dati che carica li produce `node src/viewer-data-cli.mjs`:
+
+| file | cosa | peso |
+|---|---|---|
+| `geo.json` | il frame serializzato, copiato dal manifest senza ricalcolarlo | 1 KB |
+| `ground.bin` | quota del suolo, griglia da 8 m, Uint16 in decimetri | 182 KB |
+| `depth.bin` | profondita' per pixel di mappa, un campione ogni 12 px | 3,3 MB |
+
+### Perche' la quota del suolo non si puo' saltare
+
+A Ciutat Vella il terreno sta fra 55 e 70 m **ellissoidici** (il geoide qui e' a
+~49 m: 15 m di quota topografica fanno ~64 m qui dentro). Con la vista a 45
+gradi un metro di quota vale 7,1 px, quindi un veicolo messo a quota 0 finisce
+440 px piu' in la': mezzo isolato, dentro gli edifici.
+
+Il suolo si ricava dal passaggio height, che e' una **superficie** (i tetti), non
+un terreno. Due passaggi: una cella e' "suolo visibile" se e' piatta *e* il suo
+minimo e' vicino al minimo dei dintorni (la planarita' da sola non basta, un
+tetto piano e' piatto quanto una piazza); le altre si interpolano. Un primo
+tentativo col minimo morfologico erodeva il suolo di 3,7 m, misurati.
+
+### Come si verifica che un punto cade dove deve
+
+`node src/probe-cli.mjs` e' il righello. Usa le 2.126 frecce di senso di marcia
+del comune, rilevate e per definizione in mezzo alla carreggiata, e misura:
+
+- **in pianta**, campionando il render nadir alla sua risoluzione vera: i punti
+  stanno 1,5 m sopra il suolo contro 8,8 m di un punto a caso, e lo scostamento
+  migliore e' **(0, 0)**, cercato a ±32 m;
+- **in schermo**, contro il passaggio depth: il minimo sta a **1,4 m**.
+
+`node src/landmarks-cli.mjs` fa la controprova visiva sui monumenti. Attenzione a
+come si legge: uno scarto *coerente in direzione* e' un errore di proiezione, uno
+scarto *casuale* sono le coordinate del landmark a essere imprecise.
+
+### Il feed EMT, e due cose che non dice
+
+- **Il `gid` non persiste** fra due refresh (misurato: 0 su 72 in comune). L'identita'
+  dei veicoli va inseguita: stessa linea e verso, il piu' vicino entro la distanza
+  che un bus puo' aver percorso. Su dati veri appaia 16 bus su 19, con velocita'
+  mediana 8,8 km/h.
+- **L'orologio e' intermittente**: a volte giusto, a volte un'ora avanti (ora locale
+  scritta come UTC). Non si corregge di un'ora fissa: si stima lo scarto a ogni
+  richiesta dal timestamp piu' fresco, e l'HUD lo dichiara con un asterisco.
+- La geometria e' in **EPSG:25830** (ETRS89 / UTM 30N), non in lat/lon.
+
+### L'occlusione non e' un ornamento
+
+Il **71%** dei bus ha un edificio davanti. Non e' una tolleranza sbagliata — i bus
+piu' visibili stanno a 0,5 m dalla superficie, cioe' esattamente in strada — e' la
+geometria: a 45 gradi un palazzo di 18 m nasconde una striscia di 18 m, e le
+strade di Ciutat Vella sono piu' strette. Senza il confronto col depth i bus si
+vedono attraverso i palazzi. Il fantasma non scende sotto 0,22 perche' con
+l'occlusione piena il layer sarebbe quasi vuoto.
+
+### Cosa manca ancora a questo layer
+
+- i bus interpolano in **retta**, quindi in curva tagliano: servono i tracciati
+  per linea (layer `Ruta` del geoportale);
+- niente metro/tram FGV (non c'e' il live), niente Valenbisi, niente traffico.
