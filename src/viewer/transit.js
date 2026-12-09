@@ -21,26 +21,39 @@
  *   estrapolare in avanti, mente di piu': inventa posizioni dove il bus non
  *   e' ancora stato, e alla curva lo manda dritto dentro un palazzo.
  *
- * Quello che NON fa ancora, scritto perche' il buco si veda:
- *   - non segue il tracciato della strada, interpola in retta, quindi in curva
- *     taglia. I tracciati per linea stanno nel geoportale (layer Ruta).
- *   - non si nasconde dietro gli edifici: serve il passaggio depth nel browser.
+ *   STRADA. Fra due osservazioni il bus non va in retta: si aggancia ogni
+ *   osservazione al grafo stradale e si cammina lungo il percorso piu' breve
+ *   che rispetta i sensi di marcia. Quando arriva un'osservazione nuova il bus
+ *   disegnato sta ancora camminando verso la precedente: il tragitto nuovo e'
+ *   il RESTO di quello vecchio piu' il percorso dalla precedente alla nuova,
+ *   cosi' non salta mai. Se il percorso non c'e', o e' assurdamente piu' lungo
+ *   della linea d'aria (un aggancio sulla via sbagliata), si torna alla retta:
+ *   meglio tagliare un angolo che fare un giro dell'isolato inventato.
+ *
+ * Quello che NON fa ancora: non usa il tracciato della linea (layer Ruta del
+ * geoportale), quindi fra due fermate sceglie la strada piu' breve, che non e'
+ * sempre quella della linea.
  */
 
 import { utm30ToWgs84, mapFromLatLon, wgs84ToEcef, worldFromEcef } from './geo.js';
+import { lungoPolilinea } from './rete.js';
 
 const VELOCITA_MAX = 22;        // m/s, ~80 km/h: oltre, non e' lo stesso bus
 const DIMENTICA_MS = 150_000;   // senza notizie per 2,5 minuti, il bus sparisce
 const ANIMAZIONE_MS = 30_000;   // quanto dura la camminata verso il punto nuovo
+const AGGANCIO_M = 25;          // oltre, l'osservazione non sta su una strada che conosciamo
+const DEVIAZIONE_MAX = 2.5;     // percorso / linea d'aria oltre cui il percorso e' sospetto
 
 export class Transit {
   /**
    * @param frame  il frame serializzato (geo.json)
    * @param suolo  funzione (est, nord) -> quota del suolo in metri, o null
    */
-  constructor(frame, suolo) {
+  constructor(frame, suolo, rete = null) {
     this.frame = frame;
     this.suolo = suolo;
+    this.rete = rete;
+    this.statistica = { sullaStrada: 0, inRetta: 0 };
     this.veicoli = new Map();
     this.prossimo = 1;
     this.ultimo = 0;
@@ -54,7 +67,12 @@ export class Transit {
     const z = this.suolo(w[0], w[1]);
     if (z === null) return null;                 // fuori dall'area coperta
     const q = mapFromLatLon(this.frame, lat, lon, z);
-    return { mx: q.x, my: q.y, depth: q.depth, lat, lon };
+    let aggancio = null;
+    if (this.rete) {
+      const C = this.rete.C;
+      aggancio = this.rete.aggancia(w[0], w[1], C.AUTO | C.BUS, AGGANCIO_M);
+    }
+    return { mx: q.x, my: q.y, depth: q.depth, lat, lon, aggancio };
   }
 
   /**
@@ -90,11 +108,8 @@ export class Transit {
       if (veicoloPreso.has(c.chiave) || puntoPreso.has(c.i)) continue;
       veicoloPreso.add(c.chiave); puntoPreso.add(c.i);
       const v = this.veicoli.get(c.chiave), n = nuovi[c.i];
-      const qui = this.posizione(v, adesso);
-      v.da = qui;                            // riparte da dove sta ADESSO sullo schermo
-      v.daDepth = this.profondita(v, adesso);
-      v.a = { x: n.mx, y: n.my };
-      v.aDepth = n.depth;
+      v.pl = this._tragitto(v, n, c.d, adesso);
+      v.aggancio = n.aggancio;
       v.ux = n.ux; v.uy = n.uy;
       v.depth = n.depth;
       v.t0 = adesso;
@@ -111,8 +126,8 @@ export class Transit {
       this.veicoli.set(chiave, {
         chiave, linea: n.linea, verso: n.verso,
         ux: n.ux, uy: n.uy, depth: n.depth,
-        da: { x: n.mx, y: n.my }, a: { x: n.mx, y: n.my },
-        daDepth: n.depth, aDepth: n.depth,
+        pl: [{ x: n.mx, y: n.my, d: n.depth, m: 0 }],
+        aggancio: n.aggancio,
         t0: adesso, visto: adesso, nato: adesso, percorso: 0,
       });
       entrati++;
@@ -128,33 +143,66 @@ export class Transit {
     return { flotta: this.veicoli.size, inseguiti: veicoloPreso.size, entrati, usciti, fuoriMappa: scartati };
   }
 
-  /** dove si disegna il veicolo a questo istante: pixel di mappa. */
-  posizione(v, adesso = Date.now()) {
-    const t = Math.min(1, Math.max(0, (adesso - v.t0) / ANIMAZIONE_MS));
-    const k = t * t * (3 - 2 * t);   // partenza e arrivo morbidi
-    return { x: v.da.x + (v.a.x - v.da.x) * k, y: v.da.y + (v.a.y - v.da.y) * k };
+  /**
+   * Il tragitto da animare dopo un'osservazione nuova: il resto di quello in
+   * corso, poi la strada dall'osservazione precedente alla nuova.
+   */
+  _tragitto(v, n, metriAria, adesso) {
+    const vecchio = v.pl;
+    const tot = vecchio[vecchio.length - 1].m;
+    const mOra = tot * this._avanzamento(v, adesso);
+    const resto = [lungoPolilinea(vecchio, mOra)];
+    for (const p of vecchio) if (p.m > mOra) resto.push(p);
+    const base = resto[0].m;
+    const out = resto.map((p) => ({ x: p.x, y: p.y, d: p.d, m: p.m - base }));
+    let m = out[out.length - 1].m;
+
+    let strada = null;
+    if (this.rete && v.aggancio && n.aggancio) {
+      const C = this.rete.C, maschera = C.AUTO | C.BUS;
+      const maxM = Math.max(300, metriAria * DEVIAZIONE_MAX + 150);
+      const p = this.rete.percorso(v.aggancio, n.aggancio, maschera, maxM)
+        ?? this.rete.percorso(v.aggancio, n.aggancio, maschera, maxM, false);   // le corsie bus a volte vanno contromano
+      if (p && p.metri <= maxM) strada = this.rete.polilinea(p.tratti);
+    }
+    if (strada) {
+      this.statistica.sullaStrada++;
+      for (const q of strada) out.push({ x: q.x, y: q.y, d: q.d, m: m + q.m });
+    } else {
+      this.statistica.inRetta++;
+      out.push({ x: n.mx, y: n.my, d: n.depth, m: m + Math.max(1, metriAria) });
+    }
+    v.t0 = adesso;
+    return out;
   }
 
-  /**
-   * Profondita' del veicolo nell'istante disegnato: la distanza dalla camera
-   * lungo fwd. Serve a confrontarla con quella scritta dal render in quel
-   * pixel, e sapere se c'e' un palazzo di mezzo.
-   */
-  profondita(v, adesso = Date.now()) {
+  _avanzamento(v, adesso) {
     const t = Math.min(1, Math.max(0, (adesso - v.t0) / ANIMAZIONE_MS));
-    const k = t * t * (3 - 2 * t);
-    return v.daDepth + (v.aDepth - v.daDepth) * k;
+    return t * t * (3 - 2 * t);   // partenza e arrivo morbidi
   }
+
+  /** dove si disegna il veicolo a questo istante: pixel di mappa e profondita'. */
+  posizione(v, adesso = Date.now()) {
+    const tot = v.pl[v.pl.length - 1].m;
+    return lungoPolilinea(v.pl, tot * this._avanzamento(v, adesso));
+  }
+
+  /** profondita' nell'istante disegnato, per l'occlusione. */
+  profondita(v, adesso = Date.now()) { return this.posizione(v, adesso).d; }
 
   /** direzione di marcia in radianti sullo schermo, o null se e' fermo. */
-  verso(v) {
-    const dx = v.a.x - v.da.x, dy = v.a.y - v.da.y;
-    return Math.hypot(dx, dy) < 4 ? null : Math.atan2(dy, dx);
+  verso(v, adesso = Date.now()) {
+    const tot = v.pl[v.pl.length - 1].m;
+    if (tot < 2) return null;
+    const m = tot * this._avanzamento(v, adesso);
+    const a = lungoPolilinea(v.pl, Math.max(0, m - 3)), b = lungoPolilinea(v.pl, Math.min(tot, m + 3));
+    return Math.hypot(b.x - a.x, b.y - a.y) < 2 ? null : Math.atan2(b.y - a.y, b.x - a.x);
   }
 
   *inMovimento(adesso = Date.now()) {
     for (const v of this.veicoli.values()) {
-      yield { v, p: this.posizione(v, adesso), d: this.profondita(v, adesso) };
+      const p = this.posizione(v, adesso);
+      yield { v, p, d: p.d };
     }
   }
 }

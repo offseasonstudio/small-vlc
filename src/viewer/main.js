@@ -8,6 +8,8 @@
 
 import { Transit } from './transit.js';
 import { caricaGrafo, disegnaGrafo } from './graph.js';
+import { Rete } from './rete.js';
+import { Agenti } from './agenti.js';
 
 const q = (s) => document.querySelector(s);
 
@@ -95,7 +97,11 @@ const viewer = OpenSeadragon({
 // ---------------------------------------------------------------------------
 // i bus
 // ---------------------------------------------------------------------------
-const transit = new Transit(geo, suolo);
+const rete = new Rete(grafo, geo);
+const transit = new Transit(geo, suolo, rete);
+const parametri = new URLSearchParams(location.search);
+const aree = await fetch('aree.json').then((r) => (r.ok ? r.json() : { aree: [] })).then((j) => j.aree).catch(() => []);
+const agenti = new Agenti(rete, { scalaPopolazione: Number(parametri.get('folla') ?? 1), aree });
 let ultimoDato = 0, riassunto = null, inPanne = false;
 
 let etaDati = null, orologioStrano = false;
@@ -126,6 +132,13 @@ function mostraStato() {
   q('#spia').classList.toggle('spento', inPanne);
   aggiornaEta();
 }
+
+setInterval(() => {
+  const c = agenti.conta;
+  q('#nAuto').textContent = c.auto;
+  q('#nBici').textContent = `${c.bici} · ${c.patinete}`;
+  q('#nPersone').textContent = c.pedone + c.parco;
+}, 1000);
 
 /**
  * Quanto e' vecchio il dato. Si somma l'eta' che aveva quando il server l'ha
@@ -181,6 +194,7 @@ const COLORE_LINEA = (linea) => {
   return `hsl(${h} 72% 56%)`;
 };
 
+let ultimoFotogramma = 0;
 function disegna() {
   if (!viewer.world.getItemCount()) { requestAnimationFrame(disegna); return; }
   const w = tela.width / (window.devicePixelRatio || 1);
@@ -190,6 +204,12 @@ function disegna() {
   const s = scala();
   const adesso = Date.now();
   if (mostraGrafo) disegnaGrafo(ctx, grafo, suSchermo, w, h, s, visibilita);
+
+  // la citta': un passo di simulazione per fotogramma, poi il disegno
+  const dt = ultimoFotogramma ? (adesso - ultimoFotogramma) / 1000 : 0;
+  ultimoFotogramma = adesso;
+  agenti.passo(dt, adesso);
+  agenti.disegna(ctx, suSchermo, w, h, s, visibilita, adesso);
   // un bus e' lungo 12 m = 120 px di mappa. Sotto una certa scala e' un punto.
   const lungo = 120 * s;
   const grande = lungo > 9;
@@ -254,4 +274,4 @@ setInterval(chiediBus, 20_000);
 
 // Aggancio per ispezionare dal browser: a che pixel sta un bus, dove guarda la
 // vista, cosa ha risposto il feed. Serve a verificare, non al funzionamento.
-window.app = { grafo, mostraGrafo: (v) => { mostraGrafo = v; }, viewer, transit, geo, suolo, suSchermo, scala, chiediBus, profonditaScena, visibilita };
+window.app = { rete, agenti, grafo, mostraGrafo: (v) => { mostraGrafo = v; }, viewer, transit, geo, suolo, suSchermo, scala, chiediBus, profonditaScena, visibilita };

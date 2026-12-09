@@ -44,6 +44,7 @@ const LAYER = [
   ['semafori',  'OPENDATA/Trafico/MapServer/182', ['*']],
   ['traffico',  'OPENDATA/Trafico/MapServer/192', ['*']],
   ['valenbisi', 'OPENDATA/Trafico/MapServer/228', ['*']],
+  ['verdi',     'OPENDATA/MedioAmbiente/MapServer/8', ['nombre', 'tipologia']],
 ];
 
 for (const [nome, servizio, campi] of LAYER) {

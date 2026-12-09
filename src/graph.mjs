@@ -280,6 +280,7 @@ export function buildGraph({ assi, sensi, semafori, frame, suolo, onStep = () =>
   const usati = new Set(); for (const e of archi) for (const v of e.pv) usati.add(v);
   const px = new Float32Array(vx.length), py = new Float32Array(vx.length);
   const pz = new Float32Array(vx.length), pd = new Float32Array(vx.length);
+  const pe = new Float32Array(vx.length), pn = new Float32Array(vx.length);   // pianta, metri nel frame locale
   let senzaSuolo = 0;
   for (const v of usati) {
     const { lat, lon } = utm30ToWgs84(vx[v], vy[v]);
@@ -287,7 +288,7 @@ export function buildGraph({ assi, sensi, semafori, frame, suolo, onStep = () =>
     let z = suolo(w[0], w[1]);
     if (z === null) { z = 62; senzaSuolo++; }
     const q = mapFromLatLon(frame, lat, lon, z);
-    px[v] = q.x; py[v] = q.y; pz[v] = z; pd[v] = q.depth;
+    px[v] = q.x; py[v] = q.y; pz[v] = z; pd[v] = q.depth; pe[v] = w[0]; pn[v] = w[1];
   }
   onStep(`vertici quotati ${usati.size}, fuori dalla griglia del suolo ${senzaSuolo}`);
 
@@ -360,7 +361,7 @@ export function buildGraph({ assi, sensi, semafori, frame, suolo, onStep = () =>
   }
   onStep(`semafori agganciati a un incrocio: ${agganciati}/${semafori.length}`);
 
-  return { vx, vy, px, py, pz, pd, archi: tenuti, luci, ingressi, uscite };
+  return { vx, vy, px, py, pz, pd, pe, pn, archi: tenuti, luci, ingressi, uscite };
 }
 
 /** Componenti fortemente connesse, Tarjan iterativo (il ricorsivo sfonda lo stack). */
@@ -402,12 +403,13 @@ function sccTarjan(succ) {
  */
 export function packGraph(gr, frame) {
   const mappa = new Map();
-  const V = { x: [], y: [], z: [], d: [] };
+  const V = { x: [], y: [], z: [], d: [], e: [], n: [] };
   const id = (v) => {
     if (mappa.has(v)) return mappa.get(v);
     const n = V.x.length; mappa.set(v, n);
     V.x.push(+gr.px[v].toFixed(1)); V.y.push(+gr.py[v].toFixed(1));
     V.z.push(+gr.pz[v].toFixed(2)); V.d.push(+gr.pd[v].toFixed(2));
+    V.e.push(+gr.pe[v].toFixed(2)); V.n.push(+gr.pn[v].toFixed(2));
     return n;
   };
   const nomi = [], idNome = new Map();
