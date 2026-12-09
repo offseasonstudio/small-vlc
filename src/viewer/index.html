@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="it">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Small València — Ciutat Vella</title>
+<style>
+  :root { --carta:#efe7db; --inchiostro:#2a211a; --vivo:#e8552f; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#17140f;
+    font:13px/1.5 ui-sans-serif,-apple-system,system-ui,sans-serif; color:var(--carta); }
+  #osd { position:absolute; inset:0; }
+  #sopra { position:absolute; inset:0; pointer-events:none; z-index:4; }
+  .pannello { position:absolute; z-index:6; background:#17140fd9; border:1px solid #ffffff1a;
+    padding:10px 14px; border-radius:9px; backdrop-filter:blur(8px); }
+  #testa { left:14px; top:14px; }
+  #testa h1 { margin:0 0 2px; font-size:15px; font-weight:600; letter-spacing:.01em; }
+  #testa .sotto { opacity:.55; font-size:12px; }
+  #stato { left:14px; bottom:14px; font-variant-numeric:tabular-nums; font-size:12px; min-width:184px; }
+  #stato .riga { display:flex; justify-content:space-between; gap:18px; }
+  #stato .riga span:last-child { opacity:.62; }
+  #stato .pallino { display:inline-block; width:7px; height:7px; border-radius:50%;
+    background:var(--vivo); margin-right:6px; vertical-align:1px; }
+  #stato .pallino.spento { background:#776b5e; }
+  .lampeggia { animation:resp 2.4s ease-out infinite; }
+  @keyframes resp { 0%,100%{opacity:1} 50%{opacity:.35} }
+</style>
+
+<div id="osd"></div>
+<canvas id="sopra"></canvas>
+
+<div class="pannello" id="testa">
+  <h1>Ciutat Vella</h1>
+  <div class="sotto">València · 30 tile · 0,1 m per pixel</div>
+</div>
+
+<div class="pannello" id="stato">
+  <div class="riga"><span><i class="pallino lampeggia" id="spia"></i>bus in vista</span><span id="nBus">—</span></div>
+  <div class="riga"><span>inseguiti</span><span id="nSeg">—</span></div>
+  <div class="riga"><span>ultimo dato</span><span id="eta">—</span></div>
+  <div class="riga"><span>fonte</span><span>EMT · geoportal</span></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/openseadragon@5.0.1/build/openseadragon/openseadragon.min.js"></script>
+<script type="module" src="./main.js"></script>
+</html>

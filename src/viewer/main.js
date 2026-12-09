@@ -1,0 +1,252 @@
+/**
+ * main.js — mette insieme il viewer e i layer.
+ *
+ * Niente framework, come Small SF: questo e' un canvas che deve ridisegnarsi
+ * 60 volte al secondo sopra una piramide di tile, e un framework qui sarebbe
+ * peso morto. Un modulo per layer, e questo file li orchestra.
+ */
+
+import { Transit } from './transit.js';
+
+const q = (s) => document.querySelector(s);
+
+// ---------------------------------------------------------------------------
+// dati: il frame che ha disegnato la mappa, e la quota del suolo
+// ---------------------------------------------------------------------------
+const [geo, gmeta, gbuf, dmeta, dbuf] = await Promise.all([
+  fetch('geo.json').then((r) => r.json()),
+  fetch('ground.json').then((r) => r.json()),
+  fetch('ground.bin').then((r) => r.arrayBuffer()),
+  fetch('depth.json').then((r) => r.json()),
+  fetch('depth.bin').then((r) => r.arrayBuffer()),
+]);
+const suoloGriglia = new Uint16Array(gbuf);
+const depthGriglia = new Uint16Array(dbuf);
+
+/**
+ * Profondita' della prima superficie in quel pixel di mappa, cioe' quanto e'
+ * lontano dalla camera il tetto (o l'asfalto) che si vede li'. null dove il
+ * render non ha scritto niente: cielo, o fuori dai tile.
+ */
+function profonditaScena(x, y) {
+  const gx = Math.round(x / dmeta.stepPx), gy = Math.round(y / dmeta.stepPx);
+  if (gx < 0 || gy < 0 || gx >= dmeta.cols || gy >= dmeta.rows) return null;
+  const v = depthGriglia[gy * dmeta.cols + gx];
+  return v ? v / dmeta.unitsPerMeter + dmeta.baseM : null;
+}
+
+/**
+ * Quanto si vede un veicolo che sta a profondita' `mia` nel pixel (x,y).
+ *
+ * Se davanti a lui c'e' una superficie piu' vicina, e' dietro un palazzo. Non
+ * lo cancello del tutto: resta un fantasma, perche' sparire di colpo mentre
+ * passa dietro un angolo si nota piu' di un velo. La tolleranza assorbe
+ * l'altezza del veicolo, il passo della griglia e il fatto che la posizione
+ * disegnata e' interpolata.
+ *
+ * Misurato su Ciutat Vella: il 71% dei bus ha qualcosa davanti. Non e' una
+ * taratura sbagliata -- i bus piu' visibili stanno a 0,5 m dalla superficie,
+ * cioe' esattamente in strada, e un errore costante li sposterebbe tutti.
+ * E' la geometria: a 45 gradi un palazzo di 18 m nasconde una striscia di
+ * 18 m, e le strade qui sono piu' strette. Per questo il fantasma non scende
+ * sotto 0,22: con l'occlusione piena il layer sarebbe quasi vuoto, e un bus
+ * che si intuisce dietro un isolato dice la verita' meglio di uno assente.
+ */
+const TOLLERANZA_M = 4;
+function visibilita(x, y, mia) {
+  const scena = profonditaScena(x, y);
+  if (scena === null) return 1;             // niente davanti
+  const dietro = mia - scena - TOLLERANZA_M;
+  if (dietro <= 0) return 1;
+  return Math.max(0.22, 1 - dietro / 14);
+}
+
+/** quota del suolo in metri ellissoidici, da est/nord nel frame locale. */
+function suolo(est, nord) {
+  const x = Math.round((est - gmeta.eLo) / gmeta.stepM);
+  const y = Math.round((gmeta.nHi - nord) / gmeta.stepM);
+  if (x < 0 || y < 0 || x >= gmeta.cols || y >= gmeta.rows) return null;
+  const v = suoloGriglia[y * gmeta.cols + x];
+  return v ? v / gmeta.unitsPerMeter + gmeta.baseM : null;
+}
+
+// ---------------------------------------------------------------------------
+// la mappa
+// ---------------------------------------------------------------------------
+const viewer = OpenSeadragon({
+  id: 'osd',
+  prefixUrl: 'https://cdn.jsdelivr.net/npm/openseadragon@5.0.1/build/openseadragon/images/',
+  tileSources: 'mappa.dzi',
+  showNavigator: true,
+  navigatorPosition: 'BOTTOM_RIGHT',
+  navigatorSizeRatio: 0.11,
+  maxZoomPixelRatio: 2,
+  visibilityRatio: 1,
+  constrainDuringPan: true,
+  animationTime: 0.6,
+  springStiffness: 7,
+  gestureSettingsMouse: { clickToZoom: false, dblClickToZoom: true },
+});
+
+// ---------------------------------------------------------------------------
+// i bus
+// ---------------------------------------------------------------------------
+const transit = new Transit(geo, suolo);
+let ultimoDato = 0, riassunto = null, inPanne = false;
+
+let etaDati = null, orologioStrano = false;
+
+async function chiediBus() {
+  try {
+    const r = await fetch('api/bus', { cache: 'no-store' });
+    const j = await r.json();
+    if (j.errore) throw new Error(j.errore);
+    riassunto = transit.aggiorna(j.bus);
+    ultimoDato = j.quando;
+    etaDati = j.etaMediana;
+    orologioStrano = !!j.orologioStrano;
+    inPanne = false;
+  } catch {
+    inPanne = true;
+  }
+  mostraStato();
+}
+
+function mostraStato() {
+  const dentro = [...transit.veicoli.values()].filter((v) => {
+    const p = transit.posizione(v);
+    return p.x >= 0 && p.y >= 0 && p.x < geo.W && p.y < geo.H;
+  }).length;
+  q('#nBus').textContent = inPanne ? 'feed muto' : dentro;
+  q('#nSeg').textContent = riassunto ? `${riassunto.inseguiti}/${riassunto.flotta}` : '—';
+  q('#spia').classList.toggle('spento', inPanne);
+  aggiornaEta();
+}
+
+/**
+ * Quanto e' vecchio il dato. Si somma l'eta' che aveva quando il server l'ha
+ * preso e il tempo passato da allora: due pezzi misurati, nessuno dedotto
+ * dall'orologio del feed, che si e' gia' dimostrato inaffidabile.
+ */
+function aggiornaEta() {
+  if (!ultimoDato) { q('#eta').textContent = '—'; return; }
+  const daNoi = Math.round((Date.now() - ultimoDato) / 1000);
+  const s = daNoi + (etaDati ?? 0);
+  const testo = s < 15 ? 'adesso' : s < 90 ? `${s} s fa` : `${Math.round(s / 60)} min fa`;
+  q('#eta').textContent = orologioStrano ? `${testo} *` : testo;
+  q('#eta').title = orologioStrano
+    ? 'il feed ha un orologio sfasato: eta stimata correggendo lo scarto'
+    : '';
+}
+setInterval(aggiornaEta, 1000);
+
+// ---------------------------------------------------------------------------
+// il disegno
+// ---------------------------------------------------------------------------
+const tela = q('#sopra');
+const ctx = tela.getContext('2d');
+
+function misura() {
+  const dpr = window.devicePixelRatio || 1;
+  const r = viewer.element.getBoundingClientRect();
+  tela.width = Math.round(r.width * dpr);
+  tela.height = Math.round(r.height * dpr);
+  tela.style.width = `${r.width}px`;
+  tela.style.height = `${r.height}px`;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+addEventListener('resize', misura);
+viewer.addHandler('open', misura);
+
+/** pixel di mappa -> pixel nella finestra. */
+function suSchermo(x, y) {
+  const vp = viewer.viewport.imageToViewportCoordinates(x, y);
+  return viewer.viewport.viewportToViewerElementCoordinates(vp);
+}
+
+/** quanti pixel di finestra vale un pixel di mappa, adesso. */
+function scala() {
+  const a = suSchermo(0, 0), b = suSchermo(1000, 0);
+  return Math.hypot(b.x - a.x, b.y - a.y) / 1000;
+}
+
+const COLORE_LINEA = (linea) => {
+  // tinta stabile per linea, cosi' la stessa linea ha sempre lo stesso colore
+  let h = 0;
+  for (const c of String(linea)) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return `hsl(${h} 72% 56%)`;
+};
+
+function disegna() {
+  if (!viewer.world.getItemCount()) { requestAnimationFrame(disegna); return; }
+  const w = tela.width / (window.devicePixelRatio || 1);
+  const h = tela.height / (window.devicePixelRatio || 1);
+  ctx.clearRect(0, 0, w, h);
+
+  const s = scala();
+  const adesso = Date.now();
+  // un bus e' lungo 12 m = 120 px di mappa. Sotto una certa scala e' un punto.
+  const lungo = 120 * s;
+  const grande = lungo > 9;
+
+  for (const { v, p, d } of transit.inMovimento(adesso)) {
+    if (p.x < 0 || p.y < 0 || p.x >= geo.W || p.y >= geo.H) continue;
+    const e = suSchermo(p.x, p.y);
+    if (e.x < -60 || e.y < -60 || e.x > w + 60 || e.y > h + 60) continue;
+
+    const vis = visibilita(p.x, p.y, d);
+    ctx.globalAlpha = vis;
+    const col = COLORE_LINEA(v.linea);
+    const r = Math.max(3.2, Math.min(9, lungo * 0.42));
+
+    // alone, perche' sul disegno caldo un punto saturo sparisce
+    ctx.beginPath();
+    ctx.arc(e.x, e.y, r + 3.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#17140f88';
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(e.x, e.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = col;
+    ctx.fill();
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = '#17140fcc';
+    ctx.stroke();
+
+    // direzione di marcia
+    const ang = transit.verso(v);
+    if (ang !== null && grande && vis > 0.5) {
+      const d = suSchermo(v.a.x, v.a.y), o = suSchermo(v.da.x, v.da.y);
+      const a2 = Math.atan2(d.y - o.y, d.x - o.x);
+      ctx.beginPath();
+      ctx.moveTo(e.x + Math.cos(a2) * (r + 2), e.y + Math.sin(a2) * (r + 2));
+      ctx.lineTo(e.x + Math.cos(a2) * (r + 9), e.y + Math.sin(a2) * (r + 9));
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    }
+
+    if (grande && vis > 0.5) {
+      ctx.font = '600 11px ui-sans-serif,system-ui,sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#17140fdd';
+      ctx.strokeText(v.linea, e.x, e.y - r - 10);
+      ctx.fillStyle = '#efe7db';
+      ctx.fillText(v.linea, e.x, e.y - r - 10);
+    }
+    ctx.globalAlpha = 1;
+  }
+  requestAnimationFrame(disegna);
+}
+
+viewer.addHandler('open', () => { misura(); requestAnimationFrame(disegna); });
+
+await chiediBus();
+setInterval(chiediBus, 20_000);
+
+// Aggancio per ispezionare dal browser: a che pixel sta un bus, dove guarda la
+// vista, cosa ha risposto il feed. Serve a verificare, non al funzionamento.
+window.app = { viewer, transit, geo, suolo, suSchermo, scala, chiediBus, profonditaScena, visibilita };

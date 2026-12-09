@@ -1,0 +1,13 @@
+{
+  "_nota": "Punti noti di Ciutat Vella, per verificare la proiezione. Le coordinate sono approssimate al punto piu' riconoscibile dall'alto (la torre, la cupola, il centro della piazza). La verifica non si fida di queste: guarda se lo SCARTO e' coerente fra tutti i punti. Scarto coerente = errore di proiezione o di quota. Scarto casuale = coordinate mie sbagliate.",
+  "punti": [
+    { "nome": "Torre del Micalet",      "lat": 39.47590, "lon": -0.37545, "cerco": "torre campanaria ottagonale isolata" },
+    { "nome": "Torres de Serrans",      "lat": 39.47932, "lon": -0.37584, "cerco": "porta fortificata a due torri sul bordo del Turia" },
+    { "nome": "Torres de Quart",        "lat": 39.47565, "lon": -0.38270, "cerco": "due torri cilindriche gemelle" },
+    { "nome": "Mercat Central",         "lat": 39.47362, "lon": -0.37905, "cerco": "grande tetto modernista con cupole e lucernari" },
+    { "nome": "Llotja de la Seda",      "lat": 39.47401, "lon": -0.37873, "cerco": "edificio gotico rettangolare col cortile degli aranci" },
+    { "nome": "Placa de la Verge",      "lat": 39.47650, "lon": -0.37535, "cerco": "piazza allungata accanto alla cattedrale" },
+    { "nome": "Placa de l'Ajuntament",  "lat": 39.46990, "lon": -0.37630, "cerco": "grande piazza triangolare con fontana" },
+    { "nome": "Estacio del Nord",       "lat": 39.46603, "lon": -0.37707, "cerco": "stazione con pensiline a volta e binari" }
+  ]
+}
