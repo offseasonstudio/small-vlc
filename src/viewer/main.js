@@ -13,6 +13,7 @@ import { Agenti } from './agenti.js';
 import { Notte } from './notte.js';
 import { Traffico, NOMI as NOMI_TRAFFICO } from './traffico.js';
 import { Sagome, DIR as DIR_SAGOME } from './sagome.js';
+import { Punti } from './punti.js';
 
 const q = (s) => document.querySelector(s);
 
@@ -22,13 +23,14 @@ const q = (s) => document.querySelector(s);
 // Tutto quello che si aspetta va caricato QUI, prima di creare la mappa: un
 // await dopo OpenSeadragon(...) puo' far perdere l'evento 'open', e allora il
 // disegno non parte mai (e' successo con aree.json).
-const [geo, gmeta, gbuf, dmeta, dbuf, aree] = await Promise.all([
+const [geo, gmeta, gbuf, dmeta, dbuf, aree, datiPunti] = await Promise.all([
   fetch('geo.json').then((r) => r.json()),
   fetch('ground.json').then((r) => r.json()),
   fetch('ground.bin').then((r) => r.arrayBuffer()),
   fetch('depth.json').then((r) => r.json()),
   fetch('depth.bin').then((r) => r.arrayBuffer()),
   fetch('aree.json').then((r) => (r.ok ? r.json() : { aree: [] })).then((j) => j.aree).catch(() => []),
+  fetch('punti.json').then((r) => (r.ok ? r.json() : { punti: [] })).catch(() => ({ punti: [] })),
 ]);
 const suoloGriglia = new Uint16Array(gbuf);
 const grafo = await caricaGrafo();
@@ -124,6 +126,35 @@ setInterval(() => {
   el.title = `${c[0]} tratti fluidi, ${c[1]} densi, ${c[2]} congestionati, ${c[3]} chiusi, ${c[4]} senza dati; ` +
     `${traffico.agganciati} archi del grafo agganciati. Aggiornato alle ${new Date(traffico.quando).toLocaleTimeString('it-IT')}`;
 }, 1000);
+// ---------------------------------------------------------------------------
+// i punti d'interesse storici
+// ---------------------------------------------------------------------------
+const punti = new Punti(datiPunti, q('#scheda'));
+q('#nPunti').textContent = `${punti.punti.length} · ${punti.punti.filter((p) => p.wiki).length} con scheda`;
+{
+  const osd = q('#osd');
+  const dove = (ev) => { const r = osd.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; };
+  osd.addEventListener('pointermove', (ev) => {
+    punti.sotto = punti.mostra ? punti.colpito(...dove(ev)) : null;
+    osd.classList.toggle('puntabile', !!punti.sotto);
+  });
+  // OpenSeadragon mangia il click, ma non il pointerup: si distingue un clic
+  // da un trascinamento guardando quanto si e' mosso il puntatore
+  let giu = null;
+  osd.addEventListener('pointerdown', (ev) => { giu = dove(ev); });
+  osd.addEventListener('pointerup', (ev) => {
+    const su = dove(ev);
+    if (!giu || Math.hypot(su[0] - giu[0], su[1] - giu[1]) > 5) { giu = null; return; }
+    giu = null;
+    const p = punti.mostra && punti.colpito(...su);
+    if (p) punti.apri(p); else punti.chiudi();
+  });
+  addEventListener('keydown', (ev) => {
+    if (ev.key === 'p' || ev.key === 'P') { punti.mostra = !punti.mostra; if (!punti.mostra) punti.chiudi(); }
+    if (ev.key === 'Escape') punti.chiudi();
+  });
+}
+
 const notte = new Notte(rete, { tinta: q('#tinta'), luci: q('#luci'), ora: parametri.get('ora'),
   finestre: { frame: geo, dmeta, depth: depthGriglia, suolo } });
 addEventListener('keydown', (ev) => {
@@ -321,6 +352,7 @@ function disegna() {
     }
     ctx.globalAlpha = 1;
   }
+  punti.disegna(ctx, suSchermo, w, h, s, visibilita);
   notte.disegna(w, h, suSchermo(0, 0), s, visibilita, fari);
   requestAnimationFrame(disegna);
 }
@@ -336,4 +368,4 @@ setInterval(chiediBus, 20_000);
 
 // Aggancio per ispezionare dal browser: a che pixel sta un bus, dove guarda la
 // vista, cosa ha risposto il feed. Serve a verificare, non al funzionamento.
-window.app = { traffico, notte, rete, agenti, grafo, mostraGrafo: (v) => { mostraGrafo = v; }, viewer, transit, geo, suolo, suSchermo, scala, chiediBus, profonditaScena, visibilita };
+window.app = { punti, traffico, notte, rete, agenti, grafo, mostraGrafo: (v) => { mostraGrafo = v; }, viewer, transit, geo, suolo, suSchermo, scala, chiediBus, profonditaScena, visibilita };

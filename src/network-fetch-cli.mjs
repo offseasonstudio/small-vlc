@@ -45,6 +45,11 @@ const LAYER = [
   ['traffico',  'OPENDATA/Trafico/MapServer/192', ['*']],
   ['valenbisi', 'OPENDATA/Trafico/MapServer/228', ['*']],
   ['verdi',     'OPENDATA/MedioAmbiente/MapServer/8', ['nombre', 'tipologia']],
+  // punti d'interesse: i monumenti del percorso turistico (punti, nomi puliti
+  // in valenciano) e i Beni d'Interesse Culturale (poligoni, la tutela vera)
+  ['monumenti',  'OPENDATA/Turismo/MapServer/202', ['gid', 'nombre', 'ruta']],
+  ['bic',        'OPENDATA/UrbanismoEInfraestructuras/MapServer/277', ['nombre', 'ficha']],
+  ['brl',        'OPENDATA/UrbanismoEInfraestructuras/MapServer/278', ['nombre', 'ficha']],
 ];
 
 for (const [nome, servizio, campi] of LAYER) {
