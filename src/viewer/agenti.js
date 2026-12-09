@@ -55,6 +55,13 @@ export const TIPI = {
               colori: ['#2b2420', '#4a3b30', '#7a3b2e', '#2e4057', '#6b6b6b', '#c7b299', '#8a5a44', '#1d3b2a'] },
 };
 
+// tutti i colori in un elenco solo: nel disegno si raggruppa per indice, non per stringa
+const PALETTE = [...new Set(Object.values(TIPI).flatMap((T) => T.colori))];
+const INDICE_COLORE = new Map(PALETTE.map((c, i) => [c, i]));
+const GENERE = { pedone: 0, auto: 1, bici: 2, patinete: 3 };
+const GENERI = ['pedone', 'auto', 'bici', 'patinete'];
+const LIVELLI = [1, 0.55, 0.25];
+
 const CICLO_S = 70;
 const NASCITA_MS = 1200;            // dissolvenza in entrata/uscita
 const PASSO_MAX = 0.1;              // secondi: oltre, il passo si spezza
@@ -151,10 +158,11 @@ export class Agenti {
       s: this.rnd() * this.rete.len(e),
       vmax: T.v[0] + this.rnd() * (T.v[1] - T.v[0]),
       v: 0, off: 0, lato: this.rnd() < 0.5 ? 1 : -1,
-      col: T.colori[Math.floor(this.rnd() * T.colori.length)],
+      col: T.colori[Math.floor(this.rnd() * T.colori.length)], ci: 0,
       nato: adesso, muore: 0, attesa: 0,
     };
     a.v = a.vmax * 0.6;
+    a.ci = INDICE_COLORE.get(a.col);
     this._corsia(a);
     this.lista.push(a);
     this.conta[tipo]++;
@@ -368,7 +376,7 @@ export class Agenti {
         for (const b of this.aree) { x -= b.mq; if (x <= 0) { a = b; break; } }
         const m = this._meta(a); if (!m) continue;
         this.passanti.push({ area: a, e: m[0], n: m[1], meta: null, sosta: this.rnd() * 6,
-          v: T.v[0] * 0.8 + this.rnd() * 0.4, col: T.colori[Math.floor(this.rnd() * T.colori.length)],
+          v: T.v[0] * 0.8 + this.rnd() * 0.4, ci: INDICE_COLORE.get(T.colori[Math.floor(this.rnd() * T.colori.length)]),
           nato: this._iniziato ? adesso : adesso - NASCITA_MS, muore: 0 });
       }
     } else if (manca < -obiettivo * 0.05) {
@@ -398,37 +406,48 @@ export class Agenti {
    * @param scala      pixel di finestra per pixel di mappa
    */
   disegna(ctx, suSchermo, w, h, scala, visibilita, adesso = Date.now()) {
-    const r = this.rete, p = this._p;
+    /*
+     * Il ciclo caldo: decine di migliaia di agenti al secondo. Tre regole,
+     * imparate misurando (prima costava 18-54 ms a fotogramma):
+     *   - niente allocazioni per agente: niente stringhe come chiavi, niente
+     *     array temporanei, niente oggetti restituiti;
+     *   - la vista e' un'affine senza rotazione: origine e scala una volta per
+     *     fotogramma, invece di due chiamate a OpenSeadragon per agente;
+     *   - quello che a questa scala e' piu' piccolo di un pixel non si disegna:
+     *     le persone compaiono da 0,8 px per metro, bici e patinetes da 0,5.
+     */
+    const r = this.rete, p = this._p, J = r.J;
     const pxM = 10 * scala;                         // pixel di finestra per metro, circa
-    const persone = pxM > 0.35, biciVisibili = pxM > 0.2;
-    const lotti = new Map();
-    this.fari = [];                                 // per le luci di notte: x, y, mezzo veicolo in avanti, tipo
-    const metti = (chiave, ...v) => { let l = lotti.get(chiave); if (!l) lotti.set(chiave, (l = [])); l.push(...v); };
+    const persone = pxM > 0.8, biciVisibili = pxM > 0.5;
+    const o = suSchermo(0, 0), ox = o.x, oy = o.y;
+    const lotti = this._lotti ??= new Map();
+    for (const l of lotti.values()) l.length = 0;
+    const fari = this.fari ??= [];
+    fari.length = 0;
+    const lotto = (k) => { let l = lotti.get(k); if (!l) lotti.set(k, (l = [])); return l; };
 
     for (const a of this.lista) {
-      if (a.tipo === 'pedone' && !persone) continue;
-      if ((a.tipo === 'bici' || a.tipo === 'patinete') && !biciVisibili) continue;
+      const g = GENERE[a.tipo];
+      if (g === 0 ? !persone : g !== 1 && !biciVisibili) continue;
       const sa = a.verso > 0 ? a.s : r.len(a.e) - a.s;
       r.punto(a.e, sa, p);
       const he = p.te * a.verso, hn = p.tn * a.verso;
       r.sposta(p, hn * a.off, -he * a.off);         // a destra del verso di marcia
-      const q = suSchermo(p.x, p.y);
-      if (q.x < -20 || q.y < -20 || q.x > w + 20 || q.y > h + 20) continue;
+      const qx = ox + p.x * scala, qy = oy + p.y * scala;
+      if (qx < -20 || qy < -20 || qx > w + 20 || qy > h + 20) continue;
 
       let alfa = Math.min(1, (adesso - a.nato) / NASCITA_MS);
       if (a.muore) alfa = Math.min(alfa, Math.max(0, 1 - (adesso - a.muore) / NASCITA_MS));
       alfa *= visibilita(p.x, p.y, p.d);
       if (alfa < 0.05) continue;
-      const livello = alfa > 0.7 ? 1 : alfa > 0.35 ? 0.55 : 0.25;
-
-      const T = TIPI[a.tipo];
-      if (a.tipo === 'pedone') {
-        metti(`${a.col}|${livello}|p`, q.x, q.y);
-      } else {
-        const [vx, vy] = r.vettore(he * T.len / 2, hn * T.len / 2);
-        metti(`${a.col}|${livello}|${a.tipo}`, q.x - vx * scala, q.y - vy * scala, q.x + vx * scala, q.y + vy * scala);
-        if (alfa > 0.5) this.fari.push(q.x, q.y, vx * scala, vy * scala, a.tipo === 'auto' ? 1 : 2);
-      }
+      const liv = alfa > 0.7 ? 0 : alfa > 0.35 ? 1 : 2;
+      const l = lotto((g * 64 + a.ci) * 4 + liv);
+      if (g === 0) { l.push(qx, qy); continue; }
+      // mezzo veicolo in avanti, da metri di pianta a pixel di finestra
+      const m = TIPI[a.tipo].len / 2, de = he * m, dn = hn * m;
+      const vx = (de * J.r0 + dn * J.r1) / J.mpp * scala, vy = -(de * J.c0 + dn * J.c1) / J.mpp * scala;
+      l.push(qx - vx, qy - vy, qx + vx, qy + vy);
+      if (alfa > 0.5) fari.push(qx, qy, vx, vy, g === 1 ? 1 : 2);
     }
 
     if (persone) {
@@ -436,38 +455,40 @@ export class Agenti {
         const R = a.area.rif;
         p.x = R.x; p.y = R.y; p.d = R.d;
         r.sposta(p, a.e - R.e, a.n - R.n);
-        const q = suSchermo(p.x, p.y);
-        if (q.x < -20 || q.y < -20 || q.x > w + 20 || q.y > h + 20) continue;
+        const qx = ox + p.x * scala, qy = oy + p.y * scala;
+        if (qx < -20 || qy < -20 || qx > w + 20 || qy > h + 20) continue;
         let alfa = Math.min(1, (adesso - a.nato) / NASCITA_MS);
         if (a.muore) alfa = Math.min(alfa, Math.max(0, 1 - (adesso - a.muore) / NASCITA_MS));
         alfa *= visibilita(p.x, p.y, p.d);
         if (alfa < 0.05) continue;
-        metti(`${a.col}|${alfa > 0.7 ? 1 : alfa > 0.35 ? 0.55 : 0.25}|p`, q.x, q.y);
+        lotto(a.ci * 4 + (alfa > 0.7 ? 0 : alfa > 0.35 ? 1 : 2)).push(qx, qy);
       }
     }
 
     ctx.save();
-    ctx.lineCap = 'round';
-    for (const [chiave, l] of lotti) {
-      const [col, liv, tipo] = chiave.split('|');
-      ctx.globalAlpha = +liv;
-      if (tipo === 'p') {
-        // una persona vista dall'alto e' larga mezzo metro: a scala vera sparisce, la si disegna un po' piu' grande
-        const rr = Math.max(1.4, 0.45 * pxM);
+    // una persona vista dall'alto e' larga mezzo metro: a scala vera sparisce, la si disegna un po' piu' grande
+    const rr = Math.max(1.4, 0.45 * pxM), quadrati = rr < 2.5;   // sotto i 5 px un quadrato e un cerchio non si distinguono
+    for (const [k, l] of lotti) {
+      if (!l.length) continue;
+      const liv = k & 3, ci = (k >> 2) & 63, g = k >> 8;
+      const col = PALETTE[ci];
+      ctx.globalAlpha = LIVELLI[liv];
+      if (g === 0) {
         ctx.fillStyle = col;
         ctx.beginPath();
-        for (let i = 0; i < l.length; i += 2) { ctx.moveTo(l[i] + rr, l[i + 1]); ctx.arc(l[i], l[i + 1], rr, 0, Math.PI * 2); }
+        if (quadrati) for (let i = 0; i < l.length; i += 2) ctx.rect(l[i] - rr, l[i + 1] - rr, 2 * rr, 2 * rr);
+        else for (let i = 0; i < l.length; i += 2) { ctx.moveTo(l[i] + rr, l[i + 1]); ctx.arc(l[i], l[i + 1], rr, 0, Math.PI * 2); }
         ctx.fill();
         continue;
       }
-      const T = TIPI[tipo];
+      const tipo = GENERI[g], T = TIPI[tipo];
       // contorno scuro sotto, colore sopra: sul disegno caldo un'auto chiara sparirebbe
-      const larg = Math.max(tipo === 'auto' ? 1.6 : 1, T.larg * pxM);
+      const larg = Math.max(g === 1 ? 1.6 : 1, T.larg * pxM);
       ctx.beginPath();
       for (let i = 0; i < l.length; i += 4) { ctx.moveTo(l[i], l[i + 1]); ctx.lineTo(l[i + 2], l[i + 3]); }
       // un'auto e' un rettangolo, non una pillola
-      ctx.lineCap = tipo === 'auto' ? 'butt' : 'round';
-      if (tipo === 'auto' && pxM > 0.6) { ctx.strokeStyle = '#1c1612'; ctx.lineWidth = larg + 1.4; ctx.stroke(); }
+      ctx.lineCap = g === 1 ? 'butt' : 'round';
+      if (g === 1 && pxM > 0.6) { ctx.strokeStyle = '#1c1612'; ctx.lineWidth = larg + 1.4; ctx.stroke(); }
       ctx.strokeStyle = col; ctx.lineWidth = larg; ctx.stroke();
     }
     ctx.restore();

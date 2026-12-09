@@ -66,7 +66,10 @@ function profonditaScena(x, y) {
 const TOLLERANZA_M = 4;
 function visibilita(x, y, mia) {
   const scena = profonditaScena(x, y);
-  if (scena === null) return 1;             // niente davanti
+  // il render non ha scritto niente: e' fuori dalla mappa disegnata (il grafo
+  // copre tutto il rettangolo, le tile no). Li' non c'e' niente da mostrare:
+  // prima ci comparivano bus, auto e lampioni sul nero.
+  if (scena === null) return 0;
   const dietro = mia - scena - TOLLERANZA_M;
   if (dietro <= 0) return 1;
   return Math.max(0.22, 1 - dietro / 14);
@@ -238,6 +241,7 @@ function disegna() {
     if (e.x < -60 || e.y < -60 || e.x > w + 60 || e.y > h + 60) continue;
 
     const vis = visibilita(p.x, p.y, d);
+    if (vis <= 0) continue;                       // fuori dalla mappa disegnata
     ctx.globalAlpha = vis;
     { const ang = transit.verso(v, adesso);       // fari: mezzo bus = 6 m
       if (ang !== null && vis > 0.5) fari.push(e.x, e.y, Math.cos(ang) * 60 * s, Math.sin(ang) * 60 * s, 1); }

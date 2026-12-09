@@ -40,6 +40,31 @@ export class Notte {
     this.stato = this.aggiorna(Date.now());
   }
 
+  /*
+   * I lampioni non si muovono: si disegnano UNA volta su un'immagine della
+   * mappa a 1 pixel per metro, con l'occlusione gia' applicata, e a ogni
+   * fotogramma si copia solo quella. Ridisegnarli uno per uno costava 22 ms a
+   * mappa intera; cosi' e' una sola drawImage. Gli aloni sono sfumati, quindi
+   * la risoluzione bassa da vicino non si nota.
+   */
+  _creaStrato(visibilita) {
+    const K = 0.1;                                  // pixel dello strato per pixel di mappa (1 px = 1 m)
+    const c = document.createElement('canvas');
+    c.width = Math.ceil(this.rete.g.W * K); c.height = Math.ceil(this.rete.g.H * K);
+    const x = c.getContext('2d'), L = this.lamp, spr = this._sprite.lampione, R = 7;
+    x.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < L.x.length; i++) {
+      // dietro un palazzo la pozza non si vede, ma un po' di luce sale sui muri;
+      // fuori dalla mappa disegnata (visibilita' 0) non c'e' niente da illuminare
+      const v = visibilita(L.x[i], L.y[i], L.d[i]);
+      if (v <= 0) continue;
+      x.globalAlpha = v < 0.5 ? 0.25 : 1;
+      x.drawImage(spr, L.x[i] * K - R, L.y[i] * K - R, 2 * R, 2 * R);
+    }
+    this._strato = c; this._K = K;
+    return c;
+  }
+
   /** porta l'orologio della mappa alle HH:MM di oggi, ora di Madrid */
   vaiAlle(testo) {
     const [hh, mm = 0] = String(testo).split(':').map(Number);
@@ -122,18 +147,9 @@ export class Notte {
     ctx.globalCompositeOperation = 'lighter';
 
     // lampioni: l'alone e' la pozza di luce a terra, ~7 m di raggio
-    const L = this.lamp, spr = this._sprite.lampione;
-    const R = Math.max(2.2, 7 * pxM);
-    const forza = n * (pxM < 0.25 ? 0.35 : pxM < 0.6 ? 0.55 : 0.8);   // da lontano migliaia di aloni si impastano
-    ctx.globalAlpha = forza;
-    for (let i = 0; i < L.x.length; i++) {
-      const x = o.x + L.x[i] * s, y = o.y + L.y[i] * s;
-      if (x < -R || y < -R || x > w + R || y > h + R) continue;
-      const v = visibilita(L.x[i], L.y[i], L.d[i]);
-      // dietro un palazzo la pozza non si vede, ma un po' di luce sale sui muri
-      if (v < 0.5) { ctx.globalAlpha = forza * 0.25; ctx.drawImage(spr, x - R, y - R, 2 * R, 2 * R); ctx.globalAlpha = forza; continue; }
-      ctx.drawImage(spr, x - R, y - R, 2 * R, 2 * R);
-    }
+    const strato = this._strato ?? this._creaStrato(visibilita);
+    ctx.globalAlpha = n * (pxM < 0.25 ? 0.45 : pxM < 0.6 ? 0.65 : 0.8);   // da lontano migliaia di aloni si impastano
+    ctx.drawImage(strato, o.x, o.y, strato.width / this._K * s, strato.height / this._K * s);
 
     // fari davanti, luci rosse dietro
     if (pxM > 0.25) {
