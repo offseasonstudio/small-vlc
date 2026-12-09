@@ -7,6 +7,7 @@
  */
 
 import { Transit } from './transit.js';
+import { caricaGrafo, disegnaGrafo } from './graph.js';
 
 const q = (s) => document.querySelector(s);
 
@@ -21,6 +22,9 @@ const [geo, gmeta, gbuf, dmeta, dbuf] = await Promise.all([
   fetch('depth.bin').then((r) => r.arrayBuffer()),
 ]);
 const suoloGriglia = new Uint16Array(gbuf);
+const grafo = await caricaGrafo();
+let mostraGrafo = new URLSearchParams(location.search).has('grafo');
+addEventListener('keydown', (ev) => { if (ev.key === 'g' || ev.key === 'G') mostraGrafo = !mostraGrafo; });
 const depthGriglia = new Uint16Array(dbuf);
 
 /**
@@ -185,6 +189,7 @@ function disegna() {
 
   const s = scala();
   const adesso = Date.now();
+  if (mostraGrafo) disegnaGrafo(ctx, grafo, suSchermo, w, h, s, visibilita);
   // un bus e' lungo 12 m = 120 px di mappa. Sotto una certa scala e' un punto.
   const lungo = 120 * s;
   const grande = lungo > 9;
@@ -249,4 +254,4 @@ setInterval(chiediBus, 20_000);
 
 // Aggancio per ispezionare dal browser: a che pixel sta un bus, dove guarda la
 // vista, cosa ha risposto il feed. Serve a verificare, non al funzionamento.
-window.app = { viewer, transit, geo, suolo, suSchermo, scala, chiediBus, profonditaScena, visibilita };
+window.app = { grafo, mostraGrafo: (v) => { mostraGrafo = v; }, viewer, transit, geo, suolo, suSchermo, scala, chiediBus, profonditaScena, visibilita };
