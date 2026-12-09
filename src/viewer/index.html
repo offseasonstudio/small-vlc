@@ -9,6 +9,10 @@
     font:13px/1.5 ui-sans-serif,-apple-system,system-ui,sans-serif; color:var(--carta); }
   #osd { position:absolute; inset:0; }
   #sopra { position:absolute; inset:0; pointer-events:none; z-index:4; }
+  /* la luce del giorno: moltiplica mappa e citta'; le luci stanno sopra, in screen */
+  #tinta { position:absolute; inset:0; pointer-events:none; z-index:5; mix-blend-mode:multiply;
+    transition:background-color 1.5s linear; }
+  #luci { position:absolute; inset:0; pointer-events:none; z-index:5; mix-blend-mode:screen; }
   .pannello { position:absolute; z-index:6; background:#17140fd9; border:1px solid #ffffff1a;
     padding:10px 14px; border-radius:9px; backdrop-filter:blur(8px); }
   #testa { left:14px; top:14px; }
@@ -26,6 +30,8 @@
 
 <div id="osd"></div>
 <canvas id="sopra"></canvas>
+<div id="tinta"></div>
+<canvas id="luci"></canvas>
 
 <div class="pannello" id="testa">
   <h1>Ciutat Vella</h1>
@@ -39,6 +45,7 @@
   <div class="riga" style="margin-top:6px"><span>auto</span><span id="nAuto">—</span></div>
   <div class="riga"><span>bici · patinetes</span><span id="nBici">—</span></div>
   <div class="riga"><span>persone</span><span id="nPersone">—</span></div>
+  <div class="riga" style="margin-top:6px"><span id="fase">ora</span><span id="ora" title="T: un giorno in due minuti">—</span></div>
   <div class="riga"><span>fonte</span><span>EMT · geoportal</span></div>
 </div>
 

@@ -308,7 +308,7 @@ export class Agenti {
   }
 
   _popolazione(adesso) {
-    const ob = this.obiettivi(new Date(adesso));
+    const ob = this.obiettivi(new Date(adesso + (this.sfasamento ?? 0)));   // l'ora della mappa, che si puo' spostare
     // via i morti, finita la dissolvenza
     const vivi = [];
     for (const a of this.lista) {
@@ -402,6 +402,7 @@ export class Agenti {
     const pxM = 10 * scala;                         // pixel di finestra per metro, circa
     const persone = pxM > 0.35, biciVisibili = pxM > 0.2;
     const lotti = new Map();
+    this.fari = [];                                 // per le luci di notte: x, y, mezzo veicolo in avanti, tipo
     const metti = (chiave, ...v) => { let l = lotti.get(chiave); if (!l) lotti.set(chiave, (l = [])); l.push(...v); };
 
     for (const a of this.lista) {
@@ -426,6 +427,7 @@ export class Agenti {
       } else {
         const [vx, vy] = r.vettore(he * T.len / 2, hn * T.len / 2);
         metti(`${a.col}|${livello}|${a.tipo}`, q.x - vx * scala, q.y - vy * scala, q.x + vx * scala, q.y + vy * scala);
+        if (alfa > 0.5) this.fari.push(q.x, q.y, vx * scala, vy * scala, a.tipo === 'auto' ? 1 : 2);
       }
     }
 

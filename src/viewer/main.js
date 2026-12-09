@@ -10,18 +10,23 @@ import { Transit } from './transit.js';
 import { caricaGrafo, disegnaGrafo } from './graph.js';
 import { Rete } from './rete.js';
 import { Agenti } from './agenti.js';
+import { Notte } from './notte.js';
 
 const q = (s) => document.querySelector(s);
 
 // ---------------------------------------------------------------------------
 // dati: il frame che ha disegnato la mappa, e la quota del suolo
 // ---------------------------------------------------------------------------
-const [geo, gmeta, gbuf, dmeta, dbuf] = await Promise.all([
+// Tutto quello che si aspetta va caricato QUI, prima di creare la mappa: un
+// await dopo OpenSeadragon(...) puo' far perdere l'evento 'open', e allora il
+// disegno non parte mai (e' successo con aree.json).
+const [geo, gmeta, gbuf, dmeta, dbuf, aree] = await Promise.all([
   fetch('geo.json').then((r) => r.json()),
   fetch('ground.json').then((r) => r.json()),
   fetch('ground.bin').then((r) => r.arrayBuffer()),
   fetch('depth.json').then((r) => r.json()),
   fetch('depth.bin').then((r) => r.arrayBuffer()),
+  fetch('aree.json').then((r) => (r.ok ? r.json() : { aree: [] })).then((j) => j.aree).catch(() => []),
 ]);
 const suoloGriglia = new Uint16Array(gbuf);
 const grafo = await caricaGrafo();
@@ -100,8 +105,17 @@ const viewer = OpenSeadragon({
 const rete = new Rete(grafo, geo);
 const transit = new Transit(geo, suolo, rete);
 const parametri = new URLSearchParams(location.search);
-const aree = await fetch('aree.json').then((r) => (r.ok ? r.json() : { aree: [] })).then((j) => j.aree).catch(() => []);
 const agenti = new Agenti(rete, { scalaPopolazione: Number(parametri.get('folla') ?? 1), aree });
+const notte = new Notte(rete, { tinta: q('#tinta'), luci: q('#luci'), ora: parametri.get('ora') });
+addEventListener('keydown', (ev) => {
+  if (ev.key === 't' || ev.key === 'T') { notte.lapso = !notte.lapso; if (!notte.lapso) notte.sfasamento = parametri.get('ora') ? notte.sfasamento : 0; }
+});
+const FASI = { giorno: 'giorno', tramonto: 'tramonto', crepuscolo: 'crepuscolo', notte: 'notte' };
+setInterval(() => {
+  const st = notte.stato;
+  q('#fase').textContent = FASI[st.fase] + (notte.lapso ? ' ⏩' : notte.sfasamento ? ' (simulata)' : '');
+  q('#ora').textContent = `${st.ora} · sole ${Math.round(st.alt)}°`;
+}, 250);
 let ultimoDato = 0, riassunto = null, inPanne = false;
 
 let etaDati = null, orologioStrano = false;
@@ -171,6 +185,7 @@ function misura() {
   tela.style.width = `${r.width}px`;
   tela.style.height = `${r.height}px`;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  notte.misura(r.width, r.height, dpr);
 }
 addEventListener('resize', misura);
 viewer.addHandler('open', misura);
@@ -208,11 +223,14 @@ function disegna() {
   // la citta': un passo di simulazione per fotogramma, poi il disegno
   const dt = ultimoFotogramma ? (adesso - ultimoFotogramma) / 1000 : 0;
   ultimoFotogramma = adesso;
+  notte.aggiorna(adesso, dt);
+  agenti.sfasamento = notte.sfasamento;
   agenti.passo(dt, adesso);
   agenti.disegna(ctx, suSchermo, w, h, s, visibilita, adesso);
   // un bus e' lungo 12 m = 120 px di mappa. Sotto una certa scala e' un punto.
   const lungo = 120 * s;
   const grande = lungo > 9;
+  const fari = agenti.fari;
 
   for (const { v, p, d } of transit.inMovimento(adesso)) {
     if (p.x < 0 || p.y < 0 || p.x >= geo.W || p.y >= geo.H) continue;
@@ -221,6 +239,8 @@ function disegna() {
 
     const vis = visibilita(p.x, p.y, d);
     ctx.globalAlpha = vis;
+    { const ang = transit.verso(v, adesso);       // fari: mezzo bus = 6 m
+      if (ang !== null && vis > 0.5) fari.push(e.x, e.y, Math.cos(ang) * 60 * s, Math.sin(ang) * 60 * s, 1); }
     const col = COLORE_LINEA(v.linea);
     const r = Math.max(3.2, Math.min(9, lungo * 0.42));
 
@@ -241,8 +261,8 @@ function disegna() {
     // direzione di marcia
     const ang = transit.verso(v);
     if (ang !== null && grande && vis > 0.5) {
-      const d = suSchermo(v.a.x, v.a.y), o = suSchermo(v.da.x, v.da.y);
-      const a2 = Math.atan2(d.y - o.y, d.x - o.x);
+      // l'angolo e' in pixel di mappa: la vista non ruota, sullo schermo e' lo stesso
+      const a2 = ang;
       ctx.beginPath();
       ctx.moveTo(e.x + Math.cos(a2) * (r + 2), e.y + Math.sin(a2) * (r + 2));
       ctx.lineTo(e.x + Math.cos(a2) * (r + 9), e.y + Math.sin(a2) * (r + 9));
@@ -264,14 +284,19 @@ function disegna() {
     }
     ctx.globalAlpha = 1;
   }
+  notte.disegna(w, h, suSchermo(0, 0), s, visibilita, fari);
   requestAnimationFrame(disegna);
 }
 
-viewer.addHandler('open', () => { misura(); requestAnimationFrame(disegna); });
+// se la mappa si e' gia' aperta mentre il resto si preparava, si parte subito
+let partito = false;
+const parti = () => { if (partito) return; partito = true; misura(); requestAnimationFrame(disegna); };
+viewer.addHandler('open', parti);
+if (viewer.world.getItemCount()) parti();
 
 await chiediBus();
 setInterval(chiediBus, 20_000);
 
 // Aggancio per ispezionare dal browser: a che pixel sta un bus, dove guarda la
 // vista, cosa ha risposto il feed. Serve a verificare, non al funzionamento.
-window.app = { rete, agenti, grafo, mostraGrafo: (v) => { mostraGrafo = v; }, viewer, transit, geo, suolo, suSchermo, scala, chiediBus, profonditaScena, visibilita };
+window.app = { notte, rete, agenti, grafo, mostraGrafo: (v) => { mostraGrafo = v; }, viewer, transit, geo, suolo, suSchermo, scala, chiediBus, profonditaScena, visibilita };
