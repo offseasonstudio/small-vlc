@@ -41,7 +41,7 @@ export const CLS = { AUTO: 1, BICI: 2, PIEDI: 4, AUTO_RETE: 8, BUS: 16, LIMITATO
 const VIE_CARRABILI = new Set(['AVINGUDA', 'GRAN VIA', 'PASSEIG', 'CAMÍ VELL']);
 
 export function buildGraph({ assi, sensi, semafori, frame, suolo, onStep = () => {},
-  senso = 'angolo', busEsclude = false } = {}) {
+  senso = 'angolo', busEsclude = false, traffico = null } = {}) {
   // ------------------------------------------------------------------
   // 1. polilinee in UTM
   // ------------------------------------------------------------------
@@ -272,6 +272,62 @@ export function buildGraph({ assi, sensi, semafori, frame, suolo, onStep = () =>
     if (e.regime === 'limitato') e.cls |= CLS.AUTO | CLS.LIMITATO;
     if (e.regime === 'bus') e.cls |= CLS.BUS;
     if (e.dir === null) e.dir = 0;
+  }
+
+  // ------------------------------------------------------------------
+  // 7-bis. dove il comune misura il traffico, passano le auto.
+  //    Alcuni grandi viali (Albereda, Oest, General Elío, i ponti) hanno nel
+  //    layer dei sensi solo le frecce della corsia bus: senza questo passo
+  //    risultavano vietati alle auto. Il layer "Estado del tráfico" e' la
+  //    prova contraria, e dice anche il verso: i tratti sono disegnati nel
+  //    verso di marcia (verificato sulle coppie andata/ritorno, coseno -1).
+  //    Un verso solo misurato -> senso unico; i due versi -> doppio senso.
+  //    Non tocca gli archi con frecce pedonali, ne' quelli gia' carrabili:
+  //    le frecce, dove ci sono, restano la fonte migliore.
+  // ------------------------------------------------------------------
+  if (traffico) {
+    const pezzi = [];          // [ax, ay, bx, by] in UTM, nel verso di marcia
+    for (const f of traffico) {
+      if ((f.attributes?.estado ?? 0) >= 5) continue;      // sotterranei: non si vedono
+      for (const p of f.geometry?.paths ?? []) for (let i = 1; i < p.length; i++) pezzi.push([p[i - 1][0], p[i - 1][1], p[i][0], p[i][1]]);
+    }
+    let promossi = 0, kmPromossi = 0;
+    for (const e of archi) {
+      if (e.regime === 'pedonale' || e.regime === 'auto' || e.regime === 'limitato') continue;
+      // campioni ogni ~8 m lungo l'arco, con la direzione locale a->b
+      const camp = [];
+      for (let k = 1; k < e.pv.length; k++) {
+        const ax = vx[e.pv[k - 1]], ay = vy[e.pv[k - 1]], bx = vx[e.pv[k]], by = vy[e.pv[k]];
+        const L = Math.hypot(bx - ax, by - ay); if (L < 0.5) continue;
+        const n = Math.max(1, Math.round(L / 8));
+        for (let i = 0; i < n; i++) { const t = (i + 0.5) / n; camp.push([ax + (bx - ax) * t, ay + (by - ay) * t, (bx - ax) / L, (by - ay) / L]); }
+      }
+      if (!camp.length) continue;
+      let avanti = 0, indietro = 0;
+      for (const [x, y, tx, ty] of camp) {
+        let dMin = 12, segno = 0;
+        for (const [ax, ay, bx, by] of pezzi) {
+          const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy || 1;
+          const u = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L2));
+          const d = Math.hypot(x - ax - u * dx, y - ay - u * dy);
+          if (d >= dMin) continue;
+          const cos = (tx * dx + ty * dy) / Math.sqrt(L2);
+          if (Math.abs(cos) < 0.8) continue;
+          dMin = d; segno = cos > 0 ? 1 : -1;
+        }
+        if (segno > 0) avanti++; else if (segno < 0) indietro++;
+      }
+      if (avanti + indietro < camp.length / 2) continue;
+      // un verso conta se copre almeno un quarto dei campioni: evita che un
+      // tratto dell'altra carreggiata, a pochi metri, inventi un doppio senso
+      const fw = avanti >= camp.length / 4, bw = indietro >= camp.length / 4;
+      e.dir = fw && bw ? 0 : fw ? 1 : -1;
+      e.regime = 'auto';
+      e.cls |= CLS.AUTO | CLS.BUS;
+      e.daTraffico = true;
+      promossi++; kmPromossi += e.len;
+    }
+    onStep(`archi resi carrabili dal layer del traffico: ${promossi} (${(kmPromossi / 1000).toFixed(1)} km)`);
   }
 
   // ------------------------------------------------------------------

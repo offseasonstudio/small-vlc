@@ -33,8 +33,11 @@ const suolo = (est, nord) => {
 const gr = buildGraph({
   assi: await leggi('assi'), sensi: await leggi('sensi'), semafori: await leggi('semafori'),
   frame, suolo, onStep: passo,
+  traffico: await leggi('traffico'),
 });
 const pacco = packGraph(gr, frame);
+// il riquadro UTM del ritaglio: serve al viewer per chiedere al geoportale solo i dati di qui
+pacco.bbox = JSON.parse(await fs.readFile(path.join(rete, 'assi.json'), 'utf8')).bbox;
 const testo = JSON.stringify(pacco);
 await fs.writeFile(path.join(viewerDir, 'graph.json'), testo);
 

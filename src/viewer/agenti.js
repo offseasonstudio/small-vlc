@@ -67,7 +67,8 @@ const NASCITA_MS = 1200;            // dissolvenza in entrata/uscita
 const PASSO_MAX = 0.1;              // secondi: oltre, il passo si spezza
 
 export class Agenti {
-  constructor(rete, { scalaPopolazione = 1, aree = [] } = {}) {
+  constructor(rete, { scalaPopolazione = 1, aree = [], traffico = null } = {}) {
+    this.traffico = traffico;            // stato vero dei tratti, dal comune (traffico.js)
     this.rete = rete;
     this.C = rete.C;
     this.scala = scalaPopolazione;
@@ -94,6 +95,7 @@ export class Agenti {
       }
       this.nidi[tipo] = { archi, cum, tot };
     }
+    this.ripesaAuto();
     const nomi = rete.g.nomi;
     this.largo = rete.g.archi.nome.map((i) => /^(AVINGUDA|GRAN VIA|PASSEIG)/.test(nomi[i] ?? ''));
     this.W = rete.g.W; this.H = rete.g.H;
@@ -106,6 +108,21 @@ export class Agenti {
     });
     this.mqAree = this.aree.reduce((s, a) => s + a.mq, 0);
     this.passanti = [];
+  }
+
+  /**
+   * Le auto nascono piu' volentieri dove il comune dice che c'e' traffico, e
+   * mai in un tratto chiuso. Si rifa' a ogni aggiornamento dello stato.
+   */
+  ripesaAuto() {
+    const archi = [], cum = []; let tot = 0;
+    for (let e = 0; e < this.rete.n; e++) {
+      if (!this._ammessoArco('auto', e)) continue;
+      const w = this.rete.len(e) * (this.traffico ? this.traffico.nascita(e) : 1);
+      if (w <= 0) continue;
+      tot += w; archi.push(e); cum.push(tot);
+    }
+    this.nidi.auto = { archi, cum, tot };
   }
 
   rnd() { this.seme = (this.seme * 16807) % 2147483647; return this.seme / 2147483647; }
@@ -206,6 +223,7 @@ export class Agenti {
       const cos = ie * oe + inn * on;
       let w = a.tipo === 'pedone' ? 1 + 0.4 * cos : 0.25 + (1 + cos) / 2;
       if (a.tipo === 'auto' && (r.cls(e) & this.C.LIMITATO)) w *= 0.05;
+      if (a.tipo === 'auto' && this.traffico?.chiuso(e, verso)) continue;      // chiuso dal comune: non si entra
       scelte.push([e, verso, w]); tot += w;
     }
     if (!scelte.length) {
@@ -285,6 +303,7 @@ export class Agenti {
         }
         let vmax = a.vmax;
         if (r.cls(a.e) & this.C.LIMITATO) vmax *= 0.4;
+        if (this.traffico) vmax *= this.traffico.velocita(a.e, a.verso);          // denso, congestionato: piu' piano
         const vt = Math.min(vmax, Math.max(0, spazio - 2) * 0.9);
         const dv = vt - a.v;
         a.v += dv > 0 ? Math.min(dv, 2.4 * dt) : Math.max(dv, -8 * dt);

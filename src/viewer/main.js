@@ -11,6 +11,7 @@ import { caricaGrafo, disegnaGrafo } from './graph.js';
 import { Rete } from './rete.js';
 import { Agenti } from './agenti.js';
 import { Notte } from './notte.js';
+import { Traffico, NOMI as NOMI_TRAFFICO } from './traffico.js';
 
 const q = (s) => document.querySelector(s);
 
@@ -108,7 +109,18 @@ const viewer = OpenSeadragon({
 const rete = new Rete(grafo, geo);
 const transit = new Transit(geo, suolo, rete);
 const parametri = new URLSearchParams(location.search);
-const agenti = new Agenti(rete, { scalaPopolazione: Number(parametri.get('folla') ?? 1), aree });
+const traffico = new Traffico(rete, geo, grafo.bbox);
+const agenti = new Agenti(rete, { scalaPopolazione: Number(parametri.get('folla') ?? 1), aree, traffico });
+traffico.alCambio = () => agenti.ripesaAuto();
+traffico.avvia();
+setInterval(() => {
+  const el = q('#traffico');
+  if (!traffico.quando) { el.textContent = traffico.errore ? 'non risponde' : '—'; return; }
+  const c = traffico.conteggio();
+  el.textContent = [1, 2, 3].filter((i) => c[i]).map((i) => `${c[i]} ${NOMI_TRAFFICO[i]}`).join(' · ') || 'tutto fluido';
+  el.title = `${c[0]} tratti fluidi, ${c[1]} densi, ${c[2]} congestionati, ${c[3]} chiusi, ${c[4]} senza dati; ` +
+    `${traffico.agganciati} archi del grafo agganciati. Aggiornato alle ${new Date(traffico.quando).toLocaleTimeString('it-IT')}`;
+}, 1000);
 const notte = new Notte(rete, { tinta: q('#tinta'), luci: q('#luci'), ora: parametri.get('ora') });
 addEventListener('keydown', (ev) => {
   if (ev.key === 't' || ev.key === 'T') { notte.lapso = !notte.lapso; if (!notte.lapso) notte.sfasamento = parametri.get('ora') ? notte.sfasamento : 0; }
@@ -221,7 +233,7 @@ function disegna() {
 
   const s = scala();
   const adesso = Date.now();
-  if (mostraGrafo) disegnaGrafo(ctx, grafo, suSchermo, w, h, s, visibilita);
+  if (mostraGrafo) { disegnaGrafo(ctx, grafo, suSchermo, w, h, s, visibilita); traffico.disegna(ctx, suSchermo(0, 0), s, visibilita); }
 
   // la citta': un passo di simulazione per fotogramma, poi il disegno
   const dt = ultimoFotogramma ? (adesso - ultimoFotogramma) / 1000 : 0;
@@ -303,4 +315,4 @@ setInterval(chiediBus, 20_000);
 
 // Aggancio per ispezionare dal browser: a che pixel sta un bus, dove guarda la
 // vista, cosa ha risposto il feed. Serve a verificare, non al funzionamento.
-window.app = { notte, rete, agenti, grafo, mostraGrafo: (v) => { mostraGrafo = v; }, viewer, transit, geo, suolo, suSchermo, scala, chiediBus, profonditaScena, visibilita };
+window.app = { traffico, notte, rete, agenti, grafo, mostraGrafo: (v) => { mostraGrafo = v; }, viewer, transit, geo, suolo, suSchermo, scala, chiediBus, profonditaScena, visibilita };
