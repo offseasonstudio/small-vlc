@@ -14,6 +14,7 @@ import { Notte } from './notte.js';
 import { Traffico, NOMI as NOMI_TRAFFICO } from './traffico.js';
 import { Sagome, DIR as DIR_SAGOME } from './sagome.js';
 import { Punti } from './punti.js';
+import { Metro } from './metro.js';
 
 const q = (s) => document.querySelector(s);
 
@@ -23,7 +24,7 @@ const q = (s) => document.querySelector(s);
 // Tutto quello che si aspetta va caricato QUI, prima di creare la mappa: un
 // await dopo OpenSeadragon(...) puo' far perdere l'evento 'open', e allora il
 // disegno non parte mai (e' successo con aree.json).
-const [geo, gmeta, gbuf, dmeta, dbuf, aree, datiPunti] = await Promise.all([
+const [geo, gmeta, gbuf, dmeta, dbuf, aree, datiPunti, datiMetro] = await Promise.all([
   fetch('geo.json').then((r) => r.json()),
   fetch('ground.json').then((r) => r.json()),
   fetch('ground.bin').then((r) => r.arrayBuffer()),
@@ -31,6 +32,7 @@ const [geo, gmeta, gbuf, dmeta, dbuf, aree, datiPunti] = await Promise.all([
   fetch('depth.bin').then((r) => r.arrayBuffer()),
   fetch('aree.json').then((r) => (r.ok ? r.json() : { aree: [] })).then((j) => j.aree).catch(() => []),
   fetch('punti.json').then((r) => (r.ok ? r.json() : { punti: [] })).catch(() => ({ punti: [] })),
+  fetch('metro.json').then((r) => (r.ok ? r.json() : null)).catch(() => null),
 ]);
 const suoloGriglia = new Uint16Array(gbuf);
 const grafo = await caricaGrafo();
@@ -130,13 +132,17 @@ setInterval(() => {
 // i punti d'interesse storici
 // ---------------------------------------------------------------------------
 const punti = new Punti(datiPunti, q('#scheda'));
+// metro e tram: dall'orario, all'ora (vera o simulata) di Valencia
+const metro = datiMetro ? new Metro(datiMetro) : null;
 q('#nPunti').textContent = `${punti.punti.length} · ${punti.punti.filter((p) => p.wiki).length} con scheda`;
 {
   const osd = q('#osd');
   const dove = (ev) => { const r = osd.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; };
   osd.addEventListener('pointermove', (ev) => {
-    punti.sotto = punti.mostra ? punti.colpito(...dove(ev)) : null;
-    osd.classList.toggle('puntabile', !!punti.sotto);
+    const st = metro?.colpito(...dove(ev)) ?? null;
+    if (metro) metro.sotto = st;
+    punti.sotto = !st && punti.mostra ? punti.colpito(...dove(ev)) : null;
+    osd.classList.toggle('puntabile', !!(punti.sotto || st));
   });
   // OpenSeadragon mangia il click, ma non il pointerup: si distingue un clic
   // da un trascinamento guardando quanto si e' mosso il puntatore
@@ -146,12 +152,17 @@ q('#nPunti').textContent = `${punti.punti.length} · ${punti.punti.filter((p) =>
     const su = dove(ev);
     if (!giu || Math.hypot(su[0] - giu[0], su[1] - giu[1]) > 5) { giu = null; return; }
     giu = null;
+    // la stazione vince sul monumento: il segnale e' piu' piccolo e sta sopra
+    const st = metro?.colpito(...su);
+    if (st) { punti.aperto = null; metro.apri(st, notte.tempo()); return; }
+    if (metro) metro.aperta = null;
     const p = punti.mostra && punti.colpito(...su);
     if (p) punti.apri(p); else punti.chiudi();
   });
   addEventListener('keydown', (ev) => {
     if (ev.key === 'p' || ev.key === 'P') { punti.mostra = !punti.mostra; if (!punti.mostra) punti.chiudi(); }
-    if (ev.key === 'Escape') punti.chiudi();
+    if (ev.key === 'Escape') { punti.chiudi(); metro?.chiudi(); }
+    if ((ev.key === 'm' || ev.key === 'M') && metro) { metro.mostra = !metro.mostra; if (!metro.mostra) metro.chiudi(); }
   });
 }
 
@@ -202,6 +213,7 @@ setInterval(() => {
   q('#nAuto').textContent = c.auto;
   q('#nBici').textContent = `${c.bici} · ${c.patinete}`;
   q('#nPersone').textContent = c.pedone + c.parco;
+  if (metro) q('#nMetro').textContent = metro.mostra ? metro.inVista : 'nascosti';
 }, 1000);
 
 /**
@@ -299,7 +311,7 @@ function disegna() {
 
     if (pxM >= 2.2 && ang !== null) {
       // da vicino il bus e' un volume come le auto, con sopra il numero della linea
-      const dir = (Math.round(ang / (Math.PI * 2) * DIR_SAGOME) % DIR_SAGOME + DIR_SAGOME) % DIR_SAGOME;
+      const dir = sagome.dirDaSchermo(Math.cos(ang), Math.sin(ang));
       sagome.dipingi(ctx, 'bus', col, dir, e.x, e.y, pxM);
       if (grande && vis > 0.5) {
         ctx.font = '600 11px ui-sans-serif,system-ui,sans-serif';
@@ -352,6 +364,8 @@ function disegna() {
     }
     ctx.globalAlpha = 1;
   }
+  metro?.disegna(ctx, suSchermo, w, h, s, visibilita, notte.tempo(adesso),
+    { sagome, fari, W: geo.W, H: geo.H });
   punti.disegna(ctx, suSchermo, w, h, s, visibilita);
   notte.disegna(w, h, suSchermo(0, 0), s, visibilita, fari);
   requestAnimationFrame(disegna);
@@ -368,4 +382,4 @@ setInterval(chiediBus, 20_000);
 
 // Aggancio per ispezionare dal browser: a che pixel sta un bus, dove guarda la
 // vista, cosa ha risposto il feed. Serve a verificare, non al funzionamento.
-window.app = { punti, traffico, notte, rete, agenti, grafo, mostraGrafo: (v) => { mostraGrafo = v; }, viewer, transit, geo, suolo, suSchermo, scala, chiediBus, profonditaScena, visibilita };
+window.app = { punti, metro, traffico, notte, rete, agenti, grafo, mostraGrafo: (v) => { mostraGrafo = v; }, viewer, transit, geo, suolo, suSchermo, scala, chiediBus, profonditaScena, visibilita };

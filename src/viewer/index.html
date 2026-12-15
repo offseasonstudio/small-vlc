@@ -45,6 +45,12 @@
   #scheda button { position:absolute; right:8px; top:8px; width:24px; height:24px; border:0;
     border-radius:50%; background:#17140fcc; color:var(--carta); font-size:15px; line-height:1;
     cursor:pointer; backdrop-filter:blur(4px); }
+  #scheda b.linea { display:inline-block; min-width:16px; text-align:center; padding:1px 4px; border-radius:4px;
+    font-size:11px; font-weight:700; color:#fff; opacity:1; cursor:default; }
+  #scheda table.partenze { margin:12px 14px 10px; border-collapse:collapse; font-size:12px; width:calc(100% - 28px);
+    font-variant-numeric:tabular-nums; }
+  #scheda table.partenze td { padding:4px 6px 4px 0; vertical-align:middle; }
+  #scheda table.partenze td:last-child { text-align:right; white-space:nowrap; opacity:.85; }
   #osd.puntabile { cursor:pointer; }
   .lampeggia { animation:resp 2.4s ease-out infinite; }
   @keyframes resp { 0%,100%{opacity:1} 50%{opacity:.35} }
@@ -69,10 +75,11 @@
   <div class="riga" style="margin-top:6px"><span>auto</span><span id="nAuto">—</span></div>
   <div class="riga"><span>bici · patinetes</span><span id="nBici">—</span></div>
   <div class="riga"><span>persone</span><span id="nPersone">—</span></div>
+  <div class="riga"><span>metro e tram</span><span id="nMetro" title="M: mostra o nasconde">—</span></div>
   <div class="riga"><span>traffico</span><span id="traffico">—</span></div>
   <div class="riga" style="margin-top:6px"><span id="fase">ora</span><span id="ora" title="T: un giorno in due minuti">—</span></div>
   <div class="riga"><span>monumenti</span><span id="nPunti" title="P: mostra o nasconde">—</span></div>
-  <div class="riga"><span>fonte</span><span>EMT · geoportal · Wikipedia</span></div>
+  <div class="riga"><span>fonte</span><span>EMT · FGV · geoportal · Wikipedia</span></div>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/openseadragon@5.0.1/build/openseadragon/openseadragon.min.js"></script>

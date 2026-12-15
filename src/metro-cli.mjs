@@ -191,13 +191,21 @@ function taglia(pts, cum, a, b) {
 }
 
 /** due passate di Chaikin: gli spigoli del tracciato diventano curve */
+// Chaikin taglia un quarto di ogni lato: su lati lunghi centinaia di metri
+// (il tram 4 ha pochi punti) si portava via la curva e la fermata con lei,
+// e il tram passava a 100 m da Pont de Fusta. Qui il taglio non supera
+// TAGLIO pixel: gli angoli diventano curve di una ventina di metri e i
+// rettilinei restano dove sono.
+const TAGLIO = 200;
 function arrotonda(pts) {
   let p = pts;
   for (let k = 0; k < 2; k++) {
     const q = [p[0]];
-    for (let i = 0; i < p.length - 1; i++) {
-      const a = p[i], b = p[i + 1];
-      q.push(a.map((v, j) => v * 0.75 + b[j] * 0.25), a.map((v, j) => v * 0.25 + b[j] * 0.75));
+    for (let i = 1; i < p.length - 1; i++) {
+      const a = p[i - 1], b = p[i], c = p[i + 1];
+      const la = Math.hypot(b[0] - a[0], b[1] - a[1]), lc = Math.hypot(c[0] - b[0], c[1] - b[1]);
+      const ta = la ? Math.min(0.25, TAGLIO / (k + 1) / la) : 0, tc = lc ? Math.min(0.25, TAGLIO / (k + 1) / lc) : 0;
+      q.push(b.map((v, j) => v + (a[j] - v) * ta), b.map((v, j) => v + (c[j] - v) * tc));
     }
     q.push(p[p.length - 1]);
     p = q;
@@ -265,13 +273,15 @@ passo(`${percorsi.length} percorsi e ${corse.length} corse passano dalla mappa`)
 const linee = {};
 for (const P of percorsi) {
   if (linee[P.linea]) continue;
-  // Il feed da' colori diversi alle varianti della stessa linea: si prende il
-  // piu' frequente, e per le linee 2 e 3 (dove il piu' frequente e' sbagliato)
-  // il colore ufficiale. PROVVISORIO: da verificare sulla mappa ufficiale.
+  // Il feed da' colori diversi alle varianti della stessa linea, e per la 5
+  // e la 9 sbaglia proprio (viola e verde chiaro). Si usano i colori di linea
+  // del modulo Wikipedia "Adjacent stations/Metrovalencia", che coincidono con
+  // la segnaletica; il piu' frequente nel feed resta solo come ripiego.
   const conta = {};
   for (const x of routes) if (x.route_short_name === P.linea) conta[x.route_color] = (conta[x.route_color] || 0) + 1;
   const freq = Object.entries(conta).sort((a, b) => b[1] - a[1])[0]?.[0] || '888888';
-  const UFFICIALI = { 2: 'E60096', 3: 'DD052C' };
+  const UFFICIALI = { 1: 'E1A92A', 2: 'B3257D', 3: 'C41833', 4: '1E4B90', 5: '068E63',
+    6: '7657AA', 7: 'DA7A18', 8: '52BACC', 9: 'A16E42', 10: 'B3CB6D' };
   linee[P.linea] = { colore: `#${UFFICIALI[P.linea] ?? freq}`, tram: SUPERFICIE.has(P.linea), galleria: !SUPERFICIE.has(P.linea) };
 }
 

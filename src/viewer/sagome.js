@@ -36,6 +36,8 @@ const SOLE = [-0.6, -0.8]; // da dove viene la luce, in pianta (est, nord)
 const VOLUMI = {
   auto: [[4.3, 1.80, 0, 0.78, 0, 0], [2.3, 1.68, 0.78, 1.45, -0.2, 0.55]],
   bus: [[12, 2.30, 0, 0.55, 0, 0], [12, 2.55, 0.55, 3.15, 0, 0.5]],
+  // una cassa del tram (serie 3800): il convoglio e' fatto di quattro, ognuna girata sulla curva
+  tram: [[7.4, 2.30, 0.25, 0.9, 0, 0], [7.4, 2.40, 0.9, 3.3, 0, 0.55]],
   bici: [[1.7, 0.42, 0.2, 1.05, 0, 0], [0.5, 0.42, 1.05, 1.72, -0.1, 0]],
   patinete: [[1.1, 0.36, 0.1, 0.95, 0, 0], [0.45, 0.42, 0.95, 1.72, 0, 0]],
   pedone: [[0.42, 0.46, 0, 1.42, 0, 0], [0.26, 0.26, 1.42, 1.70, 0, 0]],
@@ -67,6 +69,20 @@ export class Sagome {
     this.J = J;
     this.cache = new Map();
     this.ref = REF;
+  }
+
+  /**
+   * La direzione (0..DIR-1) di chi si muove di (dx, dy) pixel SULLO SCHERMO.
+   * Le sagome si girano con la direzione in pianta (est, nord), non con
+   * l'angolo sullo schermo: a 45 gradi di inclinazione i due differiscono, e
+   * un veicolo girato con l'angolo dello schermo va di traverso.
+   */
+  dirDaSchermo(dx, dy) {
+    const J = this.J;
+    // dx = (oe·r0 + on·r1)/mpp, dy = -(oe·c0 + on·c1)/mpp: si inverte la 2x2
+    const a = J.r0, b = J.r1, c = -J.c0, d = -J.c1, det = a * d - b * c;
+    const oe = (d * dx - b * dy) / det, on = (-c * dx + a * dy) / det;
+    return (Math.round(Math.atan2(on, oe) / (Math.PI * 2) * DIR) % DIR + DIR) % DIR;
   }
 
   /** (oe, on, h) in metri -> pixel della sagoma */
