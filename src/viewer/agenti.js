@@ -55,6 +55,9 @@ export const TIPI = {
               colori: ['#2b2420', '#4a3b30', '#7a3b2e', '#2e4057', '#6b6b6b', '#c7b299', '#8a5a44', '#1d3b2a'] },
 };
 
+/** metri di rete per tipo su cui le quote sono state tarate (Ciutat Vella, dicembre 2026) */
+const RETE_TARATURA_M = { auto: 47956, bici: 100211, patinete: 100211, pedone: 100211 };
+
 // tutti i colori in un elenco solo: nel disegno si raggruppa per indice, non per stringa
 const PALETTE = [...new Set(Object.values(TIPI).flatMap((T) => T.colori))];
 const INDICE_COLORE = new Map(PALETTE.map((c, i) => [c, i]));
@@ -99,6 +102,10 @@ export class Agenti {
       }
       this.nidi[tipo] = { archi, cum, tot };
     }
+    // Le quote di TIPI sono tarate sulla rete di Ciutat Vella: sono una
+    // DENSITA', non un numero. Su una mappa piu' grande si scalano con i
+    // metri di rete percorribili da ciascun tipo, o la citta' si svuota.
+    this.scalaRete = Object.fromEntries(Object.keys(TIPI).map((t) => [t, this.nidi[t].tot / RETE_TARATURA_M[t]]));
     this.ripesaAuto();
     const nomi = rete.g.nomi;
     this.largo = rete.g.archi.nome.map((i) => /^(AVINGUDA|GRAN VIA|PASSEIG)/.test(nomi[i] ?? ''));
@@ -153,7 +160,7 @@ export class Agenti {
     const out = {};
     for (const [tipo, T] of Object.entries(TIPI)) {
       const c = CURVE[tipo], f = c[h] + (c[(h + 1) % 24] - c[h]) * (m / 60);
-      out[tipo] = Math.round(T.quota * f * this.scala);
+      out[tipo] = Math.round(T.quota * f * this.scala * this.scalaRete[tipo]);
     }
     // nelle aree verdi: una persona ogni ~200 m2 all'ora di punta, con la curva dei pedoni
     { const c = CURVE.pedone, f = c[h] + (c[(h + 1) % 24] - c[h]) * (m / 60);

@@ -7,10 +7,15 @@ import { readKey, MODEL, imageRequest, generateOne, extractImage,
          uploadJsonl, submitBatch, pollBatch, downloadResults } from './gemini.mjs';
 
 const ROOT = path.resolve(path.dirname(url.fileURLToPath(import.meta.url)), '..');
-const OUT  = path.join(ROOT, 'out/ciutat-vella');
+// --chunk <id> sceglie il chunk; senza, il primo di config/city.json
+const argv = process.argv.slice(2);
+const iChunk = argv.indexOf('--chunk');
+const CHUNK = iChunk >= 0 ? argv.splice(iChunk, 2)[1]
+  : JSON.parse(await fs.readFile(path.join(ROOT, 'config/city.json'), 'utf8')).chunks[0].id;
+const OUT  = path.join(ROOT, 'out', CHUNK);
 const ILL  = path.join(OUT, 'illustrated');
-const cmd  = process.argv[2];
-const args = process.argv.slice(3);
+const cmd  = argv[0];
+const args = argv.slice(1);
 
 const style = JSON.parse(await fs.readFile(path.join(ROOT, 'config/style.json'), 'utf8'));
 const GMODEL = style.model?.startsWith('gemini') ? style.model : MODEL;
@@ -106,7 +111,7 @@ if (cmd === 'probe') {
       ok++;
     } catch (e) { console.log('  ', id, e.message); bad++; }
   }
-  console.log(`salvati ${ok}, falliti ${bad}  ->  out/ciutat-vella/illustrated/`);
+  console.log(`salvati ${ok}, falliti ${bad}  ->  out/${CHUNK}/illustrated/`);
 
 } else {
   console.log('uso: node src/gemini-cli.mjs probe | one [tile] | batch [tile...] | status | fetch');

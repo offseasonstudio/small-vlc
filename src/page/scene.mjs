@@ -126,6 +126,159 @@ function buildSyntheticCity(scene) {
   note('scena sintetica: edifici su griglia 90 m, torre di 51 m sull origine, piazza vuota in (-300,-300) r=70');
 }
 
+/**
+ * La citta' dai dati aperti (src/opendata.mjs): suolo e tetti con l'ortofoto,
+ * muri estrusi dal Catasto con finestre a ogni piano.
+ *
+ * Tutto MeshBasic, cioe' senza luci: i 3D Tiles di Google sono foto e non
+ * vengono illuminati, e l'ortofoto ha gia' la sua luce. L'ombreggiatura dei
+ * muri e' calcolata qui, una tinta per facciata secondo l'orientamento, cosi'
+ * resta sotto controllo e non satura come farebbero le luci di three.
+ */
+async function buildOpenDataCity(scene, url) {
+  const scena = await (await fetch(url)).json();
+  const base = url.replace(/[^/]+$/, '');
+
+  const orto = await new THREE.TextureLoader().loadAsync(base + scena.ortofoto);
+  orto.anisotropy = 8;
+  orto.generateMipmaps = true;
+  orto.minFilter = THREE.LinearMipmapLinearFilter;
+  const matOrto = new THREE.MeshBasicMaterial({ map: orto, side: THREE.DoubleSide });
+
+  // --- suolo ---
+  const { nx, ny, pos, uv } = scena.suolo;
+  const idx = [];
+  for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+    const a = j * nx + i, b = a + 1, c = a + nx, d = c + 1;
+    idx.push(a, b, d, a, d, c);
+  }
+  const gs = new THREE.BufferGeometry();
+  gs.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  gs.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  gs.setIndex(idx);
+  scene.add(new THREE.Mesh(gs, matOrto));
+
+  // --- finestre: un modulo = una campata x un piano ---
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 128;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#ffffff'; g.fillRect(0, 0, 128, 128);
+  g.fillStyle = '#d8d2c8'; g.fillRect(0, 118, 128, 10);           // marcapiano
+  g.fillStyle = '#5b5752'; g.fillRect(42, 32, 44, 72);            // finestra
+  g.fillStyle = '#8f877c'; g.fillRect(34, 100, 60, 6);            // davanzale / balcone
+  g.fillStyle = '#9a958d'; g.fillRect(38, 32, 4, 72); g.fillRect(86, 32, 4, 72); // persiane
+  const finestre = new THREE.CanvasTexture(cv);
+  finestre.wrapS = finestre.wrapT = THREE.RepeatWrapping;
+  finestre.anisotropy = 8;
+  const CAMPATA = 3.6;
+  const H = scena.altezzaPiano;
+
+  // tinte d'intonaco di Ciutat Vella, scelte per edificio con un hash stabile
+  const TINTE = [0xf1ebe0, 0xeee2cc, 0xe8dcc8, 0xe9d6b8, 0xf3eee6, 0xdcd3c6, 0xeccfb0, 0xe3dbd0, 0xd9c2a6, 0xf5f1ea, 0xe7d9c9, 0xcfd2cc];
+  const hash = (s) => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h; };
+  // il sole viene da sud-ovest, alto: le facciate a sud e a ovest sono le piu' chiare
+  const sole = new THREE.Vector2(-0.55, -0.83).normalize();
+
+  const wp = [], wu = [], wc = [], rp = [], ru = [];   // muri con finestre, tetti con ortofoto
+  const sp = [], sc = [];                               // pietra: muri senza finestre, cupole, guglie
+  const col = new THREE.Color();
+  const tinta = (hex) => col.setHex(hex, THREE.LinearSRGBColorSpace);   // valori grezzi: il render non converte
+  const tintaCss = (css, ripiego) => { try { col.setStyle(css, THREE.LinearSRGBColorSpace); } catch { tinta(ripiego); } return col; };
+  const ombra = (nxw, nyw) => 0.74 + 0.26 * Math.abs(nxw * sole.x + nyw * sole.y);
+  const PIETRA = 0xdccaa6, TETTO_PIETRA = 0xc9a487;
+
+  /** pareti di un anello; con finestre o di pietra liscia */
+  function muri(A, c, conFinestre) {
+    let s = 0;
+    for (let i = 0; i < A.length; i++) {
+      const p = A[i], q = A[(i + 1) % A.length];
+      const L = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      if (L < 0.05) continue;
+      // normale in pianta: verso quale lato non importa, conta l'angolo col sole
+      const k = ombra((q[1] - p[1]) / L, -(q[0] - p[0]) / L);
+      const r = c.r * k, gg = c.g * k, b = c.b * k;
+      const quad = [[p[0], p[1], p[2], s, 0], [q[0], q[1], q[2], s + L, 0], [q[0], q[1], q[3], s + L, q[3] - q[2]],
+                    [p[0], p[1], p[2], s, 0], [q[0], q[1], q[3], s + L, q[3] - q[2]], [p[0], p[1], p[3], s, p[3] - p[2]]];
+      for (const [x, y, z, u, v] of quad) {
+        if (conFinestre) { wp.push(x, y, z); wu.push(u / CAMPATA, v / H); wc.push(r, gg, b); }
+        else { sp.push(x, y, z); sc.push(r, gg, b); }
+      }
+      s += L;
+    }
+  }
+  /** tetto piatto triangolato in pianta, con l'ortofoto */
+  function tettoPiatto(ed) {
+    const V = (pt) => new THREE.Vector2(pt[0], pt[1]);
+    let tri;
+    try { tri = THREE.ShapeUtils.triangulateShape(ed.esterno.map(V), ed.buchi.map((b) => b.map(V))); } catch { return; }
+    const tutti = [...ed.esterno, ...ed.buchi.flat()];
+    for (const t of tri) for (const k of t) { const p = tutti[k]; rp.push(p[0], p[1], p[3]); ru.push(p[4], p[5]); }
+  }
+
+  for (const ed of scena.edifici) {
+    const c = ed.chiesa ? tinta(PIETRA) : tinta(TINTE[hash(ed.id) % TINTE.length]);
+    for (const A of [ed.esterno, ...ed.buchi]) muri(A, c, !ed.chiesa);
+    tettoPiatto(ed);
+  }
+
+  // --- monumenti da OSM: pareti di pietra, e cupola o guglia se c'e' ---
+  for (const m of scena.monumenti ?? []) {
+    muri(m.esterno, tintaCss(m.colore ?? '#dccaa6', PIETRA), false);
+    if (!m.tetto) { tettoPiatto(m); continue; }
+    const ct = tintaCss(m.coloreTetto ?? '#c9a487', TETTO_PIETRA);
+    const [ax, ay, az] = m.apice, zb = m.esterno[0][3];
+    const N = m.tetto === 'dome' || m.tetto === 'onion' ? 7 : 1;      // anelli della cupola; 1 = piramide
+    const punto = (p, f) => {
+      // f = 0 alla base, 1 in cima. Cupola: quarto di cerchio. Piramide: retta.
+      const t = N === 1 ? f : Math.sin((f * Math.PI) / 2);
+      const sc_ = N === 1 ? 1 - f : Math.cos((f * Math.PI) / 2);
+      return [ax + (p[0] - ax) * sc_, ay + (p[1] - ay) * sc_, zb + (az - zb) * t];
+    };
+    for (let i = 0; i < m.esterno.length; i++) {
+      const p = m.esterno[i], q = m.esterno[(i + 1) % m.esterno.length];
+      for (let k = 0; k < N; k++) {
+        const f0 = k / N, f1 = (k + 1) / N;
+        const a = punto(p, f0), b = punto(q, f0), c2 = punto(q, f1), d = punto(p, f1);
+        // piu' chiaro verso l'alto, come una cupola illuminata dall'alto
+        const luce = 0.78 + 0.28 * f1 * ombra(...[(q[1] - p[1]), -(q[0] - p[0])].map((v) => v / (Math.hypot(q[0] - p[0], q[1] - p[1]) || 1)));
+        for (const v of [a, b, c2, a, c2, d]) { sp.push(...v); sc.push(ct.r * luce, ct.g * luce, ct.b * luce); }
+      }
+    }
+  }
+
+  // --- alberi: una chioma per macchia verde dell'ortofoto ---
+  const sfera = new THREE.IcosahedronGeometry(1, 1).toNonIndexed();
+  const sv = sfera.getAttribute('position');
+  for (const [x, y, z, r, cr, cg, cb] of scena.alberi ?? []) {
+    const h = r * 1.15;                         // la chioma sta sopra un tronco corto
+    for (let i = 0; i < sv.count; i++) {
+      const vx = sv.getX(i), vy = sv.getY(i), vz = sv.getZ(i);
+      sp.push(x + vx * r, y + vy * r, z + h + vz * r * 0.85);
+      const k = 0.62 + 0.5 * (vz * 0.5 + 0.5);  // scura sotto, chiara in cima
+      sc.push(cr * k * 1.05, cg * k * 1.05, cb * k * 1.05);
+    }
+  }
+
+  const gw = new THREE.BufferGeometry();
+  gw.setAttribute('position', new THREE.Float32BufferAttribute(wp, 3));
+  gw.setAttribute('uv', new THREE.Float32BufferAttribute(wu, 2));
+  gw.setAttribute('color', new THREE.Float32BufferAttribute(wc, 3));
+  scene.add(new THREE.Mesh(gw, new THREE.MeshBasicMaterial({ map: finestre, vertexColors: true, side: THREE.DoubleSide })));
+
+  const gs2 = new THREE.BufferGeometry();
+  gs2.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
+  gs2.setAttribute('color', new THREE.Float32BufferAttribute(sc, 3));
+  scene.add(new THREE.Mesh(gs2, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide })));
+
+  const gr = new THREE.BufferGeometry();
+  gr.setAttribute('position', new THREE.Float32BufferAttribute(rp, 3));
+  gr.setAttribute('uv', new THREE.Float32BufferAttribute(ru, 2));
+  scene.add(new THREE.Mesh(gr, matOrto));
+
+  return { edifici: scena.edifici.length, monumenti: scena.monumenti?.length ?? 0, alberi: scena.alberi?.length ?? 0,
+           muri: wp.length / 18, triTetti: rp.length / 9, suolo: `${nx}x${ny}` };
+}
+
 const SMALL = {
   async init(opts) {
     state.opts = opts;
@@ -154,6 +307,16 @@ const SMALL = {
     if (opts.synthetic) {
       buildSyntheticCity(state.scene);
       return { mode: 'synthetic' };
+    }
+
+    if (opts.scenaUrl) {
+      // dati aperti: niente ordine delle facce garantito, quindi entrambe le
+      // facce anche per i passaggi di dati, o un muro visto dal retro
+      // sparirebbe dalla profondita'
+      state.encodeMaterial.side = THREE.DoubleSide;
+      const info = await buildOpenDataCity(state.scene, opts.scenaUrl);
+      note(`scena dai dati aperti: ${JSON.stringify(info)}`);
+      return { mode: 'opendata', ...info };
     }
 
     const tiles = new TilesRenderer();

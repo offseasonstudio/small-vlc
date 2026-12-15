@@ -80,10 +80,12 @@ export async function renderChunk(cityConfig, chunkId, opts = {}) {
   const {
     root, apiKey, synthetic = false, passes = ['color', 'depth', 'height'],
     only = null, outDir = 'out', headed = false, errorTarget = 2, limit = Infinity,
-    cap = 300,
+    cap = 300, scenaUrl = null,
   } = opts;
+  // con la scena dai dati aperti non serve Google, e non si consuma nulla
+  const google = !synthetic && !scenaUrl;
 
-  if (!synthetic && !apiKey) {
+  if (google && !apiKey) {
     throw new Error(
       'Manca la chiave di Google.\n' +
       '  Serve una API key con il "Map Tiles API" abilitato.\n' +
@@ -100,7 +102,7 @@ export async function renderChunk(cityConfig, chunkId, opts = {}) {
   // il tetto blocca sul nascere invece che a cose fatte.
   const usageFile = path.join(root, outDir, 'usage.json');
   let usage = null;
-  if (!synthetic) {
+  if (google) {
     usage = claimSession(usageFile, { cap, note: `${chunkId} ${passes.join('+')}${only ? ` only=${only.join(',')}` : ''}` });
     console.log(`  consumo: sessione ${usage.sessions}/${cap} del mese, ne restano ${usage.freeTierRemaining} nella fascia gratuita`);
   }
@@ -115,7 +117,7 @@ export async function renderChunk(cityConfig, chunkId, opts = {}) {
     const page = await openPage(browser, srv.port, cityConfig.tile.renderPx);
     const mode = await page.evaluate(
       (o) => window.SMALL.init(o),
-      { renderPx: cityConfig.tile.renderPx, synthetic, apiKey, errorTarget, frame: serializeFrame(frame) },
+      { renderPx: cityConfig.tile.renderPx, synthetic, apiKey, errorTarget, frame: serializeFrame(frame), scenaUrl },
     );
     console.log(`  sorgente: ${mode.mode}`);
 
@@ -187,7 +189,7 @@ export async function renderChunk(cityConfig, chunkId, opts = {}) {
   const manifest = {
     chunk: chunkId, label: chunk.label,
     generated: new Date().toISOString(),
-    source: synthetic ? 'synthetic' : 'google-photorealistic-3d-tiles',
+    source: synthetic ? 'synthetic' : scenaUrl ? 'opendata (Catastro, IGN MDT, PNOA)' : 'google-photorealistic-3d-tiles',
     frame: serializeFrame(frame),
     tile: cityConfig.tile,
     grid: { cols: grid.cols, rows: grid.rows, stride: grid.stride, count: grid.tiles.length },
@@ -202,7 +204,7 @@ export async function renderChunk(cityConfig, chunkId, opts = {}) {
   await fs.writeFile(path.join(base, 'manifest.json'), JSON.stringify(manifest, null, 2));
   await fs.writeFile(path.join(base, 'report.json'), JSON.stringify(report, null, 2));
   report.usage = usage;
-  if (!synthetic) console.log(`  ${formatUsage(usageFile, cap)}`);
+  if (google) console.log(`  ${formatUsage(usageFile, cap)}`);
   return { manifest, report, outDir: base };
 }
 
