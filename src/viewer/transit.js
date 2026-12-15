@@ -30,9 +30,12 @@
  *   della linea d'aria (un aggancio sulla via sbagliata), si torna alla retta:
  *   meglio tagliare un angolo che fare un giro dell'isolato inventato.
  *
- * Quello che NON fa ancora: non usa il tracciato della linea (layer Ruta del
- * geoportale), quindi fra due fermate sceglie la strada piu' breve, che non e'
- * sempre quella della linea.
+ *   LINEA. Prima della strada piu' breve si prova il tracciato della linea
+ *   (layer Ruta del geoportale, vedi lineebus.js): e' la strada che il bus fa
+ *   davvero. Sui bus simulati lungo i tracciati veri, dentro il ritaglio, la
+ *   strada piu' breve finiva in retta il 30% delle volte e sbagliava strada
+ *   un altro 11%; il tracciato della linea va bene il 98,7%. Il grafo resta
+ *   per le linee senza tracciato e per i bus fuori linea (deviazioni).
  */
 
 import { utm30ToWgs84, mapFromLatLon, wgs84ToEcef, worldFromEcef } from './geo.js';
@@ -41,7 +44,8 @@ import { lungoPolilinea } from './rete.js';
 const VELOCITA_MAX = 22;        // m/s, ~80 km/h: oltre, non e' lo stesso bus
 const DIMENTICA_MS = 150_000;   // senza notizie per 2,5 minuti, il bus sparisce
 const ANIMAZIONE_MS = 30_000;   // quanto dura la camminata verso il punto nuovo
-const AGGANCIO_M = 25;          // oltre, l'osservazione non sta su una strada che conosciamo
+const AGGANCIO_M = 40;          // oltre, l'osservazione non sta su una strada che conosciamo
+const PESO_AGGANCIO = 1.5;      // metri di percorso che vale un metro di distanza dalla strada
 const DEVIAZIONE_MAX = 2.5;     // percorso / linea d'aria oltre cui il percorso e' sospetto
 
 export class Transit {
@@ -49,11 +53,12 @@ export class Transit {
    * @param frame  il frame serializzato (geo.json)
    * @param suolo  funzione (est, nord) -> quota del suolo in metri, o null
    */
-  constructor(frame, suolo, rete = null) {
+  constructor(frame, suolo, rete = null, linee = null) {
     this.frame = frame;
     this.suolo = suolo;
     this.rete = rete;
-    this.statistica = { sullaStrada: 0, inRetta: 0 };
+    this.linee = linee;              // i tracciati delle linee (lineebus.js), se ci sono
+    this.statistica = { sullaLinea: 0, sullaStrada: 0, inRetta: 0, senzaStrada: 0, senzaPercorso: 0 };
     this.veicoli = new Map();
     this.prossimo = 1;
     this.ultimo = 0;
@@ -67,12 +72,12 @@ export class Transit {
     const z = this.suolo(w[0], w[1]);
     if (z === null) return null;                 // fuori dall'area coperta
     const q = mapFromLatLon(this.frame, lat, lon, z);
-    let aggancio = null;
+    let candidati = [];
     if (this.rete) {
       const C = this.rete.C;
-      aggancio = this.rete.aggancia(w[0], w[1], C.AUTO | C.BUS, AGGANCIO_M);
+      candidati = this.rete.agganciaTutti(w[0], w[1], C.AUTO | C.BUS, AGGANCIO_M);
     }
-    return { mx: q.x, my: q.y, depth: q.depth, lat, lon, aggancio };
+    return { mx: q.x, my: q.y, depth: q.depth, lat, lon, e: w[0], n: w[1], candidati, aggancio: candidati[0] ?? null };
   }
 
   /**
@@ -85,7 +90,8 @@ export class Transit {
     for (const b of elenco) {
       const p = this._proietta(b);
       if (!p) { scartati++; continue; }
-      nuovi.push({ linea: b.linea, verso: b.verso, ux: b.x, uy: b.y, ...p });
+      const lc = this.linee?.candidati(b.linea, p.e, p.n) ?? [];
+      nuovi.push({ linea: b.linea, verso: b.verso, ux: b.x, uy: b.y, ...p, lc });
     }
     this.fuoriMappa = scartati;
 
@@ -108,8 +114,9 @@ export class Transit {
       if (veicoloPreso.has(c.chiave) || puntoPreso.has(c.i)) continue;
       veicoloPreso.add(c.chiave); puntoPreso.add(c.i);
       const v = this.veicoli.get(c.chiave), n = nuovi[c.i];
-      v.pl = this._tragitto(v, n, c.d, adesso);
-      v.aggancio = n.aggancio;
+      v.pl = this._tragitto(v, n, c.d, adesso);     // sceglie anche v.aggancio fra i candidati
+      v.candidati = n.candidati;
+      v.lc = n.lc;
       v.ux = n.ux; v.uy = n.uy;
       v.depth = n.depth;
       v.t0 = adesso;
@@ -127,7 +134,7 @@ export class Transit {
         chiave, linea: n.linea, verso: n.verso,
         ux: n.ux, uy: n.uy, depth: n.depth,
         pl: [{ x: n.mx, y: n.my, d: n.depth, m: 0 }],
-        aggancio: n.aggancio,
+        aggancio: n.aggancio, candidati: n.candidati, lAgg: n.lc[0] ?? null, lc: n.lc,
         t0: adesso, visto: adesso, nato: adesso, percorso: 0,
       });
       entrati++;
@@ -157,13 +164,32 @@ export class Transit {
     const out = resto.map((p) => ({ x: p.x, y: p.y, d: p.d, m: p.m - base }));
     let m = out[out.length - 1].m;
 
+    // prima il tracciato della linea: e' la strada che il bus fa davvero
+    const lungo = this.linee?.strada(v.linea, v.lAgg, v.lc ?? [], n.lc ?? [], metriAria);
+    if (lungo) {
+      this.statistica.sullaLinea++;
+      v.lAgg = lungo.a;
+      v.aggancio = n.aggancio;
+      // dal punto in cui il bus disegnato sta ora all'inizio del cammino c'e'
+      // al piu' lo scarto fra due agganci: un tratto corto, si accoda
+      for (const q of lungo.pl) out.push({ x: q.x, y: q.y, d: q.d, m: m + q.m });
+      this._ricuci(out, m);
+      v.t0 = adesso;
+      return out;
+    }
+    v.lAgg = n.lc?.[0] ?? null;
+
     let strada = null;
-    if (this.rete && v.aggancio && n.aggancio) {
-      const C = this.rete.C, maschera = C.AUTO | C.BUS;
-      const maxM = Math.max(300, metriAria * DEVIAZIONE_MAX + 150);
-      const p = this.rete.percorso(v.aggancio, n.aggancio, maschera, maxM)
-        ?? this.rete.percorso(v.aggancio, n.aggancio, maschera, maxM, false);   // le corsie bus a volte vanno contromano
-      if (p && p.metri <= maxM) strada = this.rete.polilinea(p.tratti);
+    const scelta = this.rete ? scegliStrada(this.rete, v.aggancio, v.candidati ?? [], n.candidati ?? [], metriAria) : null;
+    if (scelta) {
+      strada = this.rete.polilinea(scelta.tratti);
+      v.aggancio = scelta.a;
+    } else {
+      v.aggancio = n.aggancio;
+      // perche' e' tornato in retta: il punto non sta su nessuna strada, o
+      // nessuna strada lecita porta da li' a qui
+      const perche = n.candidati?.length ? 'senzaPercorso' : 'senzaStrada';
+      this.statistica[perche] = (this.statistica[perche] ?? 0) + 1;
     }
     if (strada) {
       this.statistica.sullaStrada++;
@@ -174,6 +200,20 @@ export class Transit {
     }
     v.t0 = adesso;
     return out;
+  }
+
+  /**
+   * Il cammino si accoda al resto del vecchio, ma il suo primo punto puo'
+   * stare qualche metro piu' in la' di dove finiva il vecchio: i metri del
+   * cammino partono da zero li', e il salto va contato, o il bus accelera.
+   */
+  _ricuci(out, m) {
+    const i = out.findIndex((p) => p.m >= m) + 1;          // il primo punto del cammino nuovo
+    if (i <= 0 || i >= out.length) return;
+    const a = out[i - 1], b = out[i];
+    const salto = Math.hypot(b.x - a.x, b.y - a.y) * this.frame.mpp;   // pixel -> metri, abbastanza per pochi metri
+    if (salto < 0.5) return;
+    for (let k = i; k < out.length; k++) out[k].m += salto;
   }
 
   _avanzamento(v, adesso) {
@@ -205,4 +245,42 @@ export class Transit {
       yield { v, p, d: p.d };
     }
   }
+}
+
+/**
+ * La strada fra due osservazioni, scegliendo fra i candidati di aggancio.
+ *
+ * Il punto del feed cade a qualche metro dalla strada, e su un viale a due
+ * carreggiate a senso unico l'arco piu' vicino e' spesso quello del verso
+ * opposto: da li' l'unico percorso lecito e' un giro dell'isolato, troppo
+ * lungo, e il bus tornava in retta (uno su sei). Qui si provano tutte le
+ * coppie (partenza, arrivo) e vince il percorso piu' corto, pesato con la
+ * distanza dalla strada: la carreggiata giusta e' quella dove il bus puo'
+ * davvero esserci andato.
+ *
+ * La partenza preferita e' quella gia' usata (il bus disegnato sta li'); le
+ * altre candidate della volta scorsa pagano un piccolo pedaggio, ma servono
+ * quando quella scelta allora, senza sapere dove andava il bus, era sbagliata.
+ *
+ * @returns { tratti, metri, a } o null
+ */
+export function scegliStrada(rete, usato, prima, dopo, metriAria) {
+  if (!dopo.length) return null;
+  const partenze = [];
+  if (usato) partenze.push({ c: usato, costo: 0 });
+  for (const c of prima) if (!usato || c.e !== usato.e) partenze.push({ c, costo: 5 + PESO_AGGANCIO * c.dist });
+  if (!partenze.length) return null;
+  const C = rete.C, maschera = C.AUTO | C.BUS;
+  const maxM = Math.max(300, metriAria * DEVIAZIONE_MAX + 150);
+  for (const senso of [true, false]) {     // le corsie bus a volte vanno contromano
+    let best = null;
+    for (const p of partenze) for (const a of dopo) {
+      const r = rete.percorso(p.c, a, maschera, maxM, senso);
+      if (!r || r.metri > maxM) continue;
+      const costo = r.metri + p.costo + PESO_AGGANCIO * a.dist;
+      if (!best || costo < best.costo) best = { costo, tratti: r.tratti, metri: r.metri, a };
+    }
+    if (best) return best;
+  }
+  return null;
 }

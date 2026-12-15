@@ -15,6 +15,7 @@ import { Traffico, NOMI as NOMI_TRAFFICO } from './traffico.js';
 import { Sagome, DIR as DIR_SAGOME } from './sagome.js';
 import { Punti } from './punti.js';
 import { Metro } from './metro.js';
+import { LineeBus } from './lineebus.js';
 
 const q = (s) => document.querySelector(s);
 
@@ -24,7 +25,7 @@ const q = (s) => document.querySelector(s);
 // Tutto quello che si aspetta va caricato QUI, prima di creare la mappa: un
 // await dopo OpenSeadragon(...) puo' far perdere l'evento 'open', e allora il
 // disegno non parte mai (e' successo con aree.json).
-const [geo, gmeta, gbuf, dmeta, dbuf, aree, datiPunti, datiMetro] = await Promise.all([
+const [geo, gmeta, gbuf, dmeta, dbuf, aree, datiPunti, datiMetro, datiLinee] = await Promise.all([
   fetch('geo.json').then((r) => r.json()),
   fetch('ground.json').then((r) => r.json()),
   fetch('ground.bin').then((r) => r.arrayBuffer()),
@@ -33,6 +34,7 @@ const [geo, gmeta, gbuf, dmeta, dbuf, aree, datiPunti, datiMetro] = await Promis
   fetch('aree.json').then((r) => (r.ok ? r.json() : { aree: [] })).then((j) => j.aree).catch(() => []),
   fetch('punti.json').then((r) => (r.ok ? r.json() : { punti: [] })).catch(() => ({ punti: [] })),
   fetch('metro.json').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+  fetch('linee-bus.json').then((r) => (r.ok ? r.json() : null)).catch(() => null),
 ]);
 const suoloGriglia = new Uint16Array(gbuf);
 const grafo = await caricaGrafo();
@@ -112,7 +114,8 @@ const viewer = OpenSeadragon({
 // i bus
 // ---------------------------------------------------------------------------
 const rete = new Rete(grafo, geo);
-const transit = new Transit(geo, suolo, rete);
+// fra due osservazioni il bus segue il tracciato della sua linea
+const transit = new Transit(geo, suolo, rete, datiLinee ? new LineeBus(datiLinee) : null);
 const parametri = new URLSearchParams(location.search);
 const traffico = new Traffico(rete, geo, grafo.bbox);
 const sagome = new Sagome(rete.J);

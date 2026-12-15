@@ -125,6 +125,34 @@ export class Rete {
   }
 
   /**
+   * Gli archi ammessi entro maxM da (est, nord), il punto piu' vicino di
+   * ciascuno, dal piu' vicino: al massimo `quanti`. Su un viale a due
+   * carreggiate il piu' vicino e' spesso quella sbagliata, e solo chi ha le
+   * alternative puo' accorgersene.
+   */
+  agganciaTutti(est, nord, maschera, maxM = 30, quanti = 4) {
+    const g = this.g, A = g.archi, V = g.vertici;
+    const migliori = new Map();
+    const r = Math.ceil(maxM / this.CELLA);
+    const gx = Math.floor(est / this.CELLA), gy = Math.floor(nord / this.CELLA);
+    for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) {
+      for (const cod of this.indice.get((gx + dx) + ',' + (gy + dy)) ?? []) {
+        const e = Math.floor(cod / 64), k = cod % 64;
+        if (!(A.cls[e] & maschera)) continue;
+        const va = g.punti[A.p0[e] + k - 1], vb = g.punti[A.p0[e] + k];
+        const ax = V.e[va], ay = V.n[va], bx = V.e[vb], by = V.n[vb];
+        const vx = bx - ax, vy = by - ay, L2 = vx * vx + vy * vy;
+        const t = L2 ? Math.max(0, Math.min(1, ((est - ax) * vx + (nord - ay) * vy) / L2)) : 0;
+        const d = Math.hypot(ax + t * vx - est, ay + t * vy - nord);
+        if (d > maxM || (migliori.get(e)?.dist ?? Infinity) <= d) continue;
+        const ca = g.cum[A.p0[e] + k - 1], cb = g.cum[A.p0[e] + k];
+        migliori.set(e, { e, s: ca + t * (cb - ca), dist: d });
+      }
+    }
+    return [...migliori.values()].sort((a, b) => a.dist - b.dist).slice(0, quanti);
+  }
+
+  /**
    * Percorso piu' breve da `da` = {e, s} ad `a` = {e, s}, rispettando i sensi.
    * Restituisce { metri, tratti: [{e, s0, s1}] } o null. Ogni tratto va da s0
    * a s1 lungo il suo arco (s1 < s0 = si percorre contro a->b).
