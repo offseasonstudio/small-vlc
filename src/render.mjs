@@ -80,7 +80,7 @@ export async function renderChunk(cityConfig, chunkId, opts = {}) {
   const {
     root, apiKey, synthetic = false, passes = ['color', 'depth', 'height'],
     only = null, outDir = 'out', headed = false, errorTarget = 2, limit = Infinity,
-    cap = 300, scenaUrl = null,
+    cap = 300, scenaUrl = null, onlyNadir = null,
   } = opts;
   // con la scena dai dati aperti non serve Google, e non si consuma nulla
   const google = !synthetic && !scenaUrl;
@@ -165,7 +165,8 @@ export async function renderChunk(cityConfig, chunkId, opts = {}) {
 
     // --- passaggio dall alto: height map ---
     if (passes.includes('height')) {
-      const hTodo = nadir.tiles.slice(0, limit === Infinity ? Infinity : Math.max(4, limit));
+      const hTodo = (onlyNadir ? nadir.tiles.filter((t) => onlyNadir.includes(t.id)) : nadir.tiles)
+        .slice(0, limit === Infinity ? Infinity : Math.max(4, limit));
       for (const [i, t] of hTodo.entries()) {
         await page.evaluate((c) => window.SMALL.setCamera(c), t.camera);
         const settled = await page.evaluate(() => window.SMALL.settle({}));

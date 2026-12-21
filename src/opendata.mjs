@@ -62,6 +62,17 @@ export function bboxUtmDeiTile(frame, tiles, { zLo = 40, zHi = 160, margine = 40
   return [x0 - margine, y0 - margine, x1 + margine, y1 + margine].map((v) => Math.round(v));
 }
 
+/** bbox UTM di un rettangolo in pianta del frame (est, nord in metri) */
+export function bboxUtmDaPianta(frame, [e0, e1], [n0, n1], margine = 20) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const e of [e0, e1]) for (const n of [n0, n1]) {
+    const g = ecefToWgs84(ecefFromWorld(frame, [e, n, 60]));
+    const { easting, northing } = wgs84ToUtm30(g.lat, g.lon);
+    x0 = Math.min(x0, easting); x1 = Math.max(x1, easting); y0 = Math.min(y0, northing); y1 = Math.max(y1, northing);
+  }
+  return [x0 - margine, y0 - margine, x1 + margine, y1 + margine].map(Math.round);
+}
+
 /** UTM + quota ellissoidica -> mondo (metri nel frame locale) */
 export function mondoDaUtm(frame, e, n, h) {
   const g = utm30ToWgs84(e, n);
@@ -73,10 +84,12 @@ export function mondoDaUtm(frame, e, n, h) {
 // ---------------------------------------------------------------------------
 
 function celle([x0, y0, x1, y1], lato) {
+  // allineate a multipli del lato: blocchi diversi chiedono le stesse celle
+  x0 = Math.floor(x0 / lato) * lato; y0 = Math.floor(y0 / lato) * lato;
   const out = [];
   for (let y = y0; y < y1; y += lato)
     for (let x = x0; x < x1; x += lato)
-      out.push([x, y, Math.min(x + lato, x1), Math.min(y + lato, y1)]);
+      out.push([x, y, x + lato, y + lato]);
   return out;
 }
 
@@ -218,21 +231,25 @@ export async function terrenoMdt(bbox, cacheDir) {
  */
 export async function ortofoto(bbox, cacheDir, { mpp = 0.25, onPasso = () => {} } = {}) {
   const lato = 2048 * mpp;
-  const [x0, y0, x1, y1] = bbox;
-  const W = Math.round((x1 - x0) / mpp), H = Math.round((y1 - y0) / mpp);
-  const pezzi = [];
   const cc = celle(bbox, lato);
+  // tela sulle celle intere, poi ritaglio al bbox
+  const X0 = Math.min(...cc.map((c) => c[0])), Y1 = Math.max(...cc.map((c) => c[3]));
+  const X1 = Math.max(...cc.map((c) => c[2])), Y0 = Math.min(...cc.map((c) => c[1]));
+  const pezzi = [];
   for (const [i, c] of cc.entries()) {
-    const w = Math.round((c[2] - c[0]) / mpp), h = Math.round((c[3] - c[1]) / mpp);
     const url = 'https://www.ign.es/wms-inspire/pnoa-ma?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0'
-      + `&LAYERS=OI.OrthoimageCoverage&STYLES=&CRS=EPSG:25830&BBOX=${c.join(',')}&WIDTH=${w}&HEIGHT=${h}&FORMAT=image/jpeg`;
+      + `&LAYERS=OI.OrthoimageCoverage&STYLES=&CRS=EPSG:25830&BBOX=${c.join(',')}&WIDTH=2048&HEIGHT=2048&FORMAT=image/jpeg`;
     const buf = await inCache(path.join(cacheDir, 'pnoa', `${mpp}_${c.join('_')}.jpg`), () => scarica(url));
-    pezzi.push({ input: buf, left: Math.round((c[0] - x0) / mpp), top: Math.round((y1 - c[3]) / mpp) });
+    pezzi.push({ input: buf, left: Math.round((c[0] - X0) / mpp), top: Math.round((Y1 - c[3]) / mpp) });
     onPasso(`ortofoto ${i + 1}/${cc.length}`);
   }
-  const img = await sharp({ create: { width: W, height: H, channels: 3, background: { r: 120, g: 110, b: 100 } }, limitInputPixels: false })
-    .composite(pezzi).jpeg({ quality: 92 }).toBuffer();
-  return { img, W, H, bbox, mpp };
+  const tela = await sharp({ create: { width: Math.round((X1 - X0) / mpp), height: Math.round((Y1 - Y0) / mpp), channels: 3,
+    background: { r: 120, g: 110, b: 100 } }, limitInputPixels: false }).composite(pezzi).raw().toBuffer({ resolveWithObject: true });
+  const left = Math.round((bbox[0] - X0) / mpp), top = Math.round((Y1 - bbox[3]) / mpp);
+  const W = Math.round((bbox[2] - bbox[0]) / mpp), H = Math.round((bbox[3] - bbox[1]) / mpp);
+  const img = await sharp(tela.data, { raw: tela.info, limitInputPixels: false })
+    .extract({ left, top, width: W, height: H }).jpeg({ quality: 92 }).toBuffer();
+  return { img, W, H, bbox: [bbox[0], bbox[3] - H * mpp, bbox[0] + W * mpp, bbox[3]], mpp };
 }
 
 // ---------------------------------------------------------------------------

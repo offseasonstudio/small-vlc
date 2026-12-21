@@ -2,21 +2,25 @@
 /**
  * Fase 1-bis: render dai dati aperti invece che dai 3D Tiles di Google.
  *
- *   node src/opendata-cli.mjs --chunk ciutat-vella --only 3_2,4_2
+ *   node src/opendata-cli.mjs --chunk centro                 tutto il chunk
+ *   node src/opendata-cli.mjs --chunk ciutat-vella --only 3_2,4_2   solo quei tile
  *
- * Scarica (con cache in out/opendata-cache) Catasto, MDT e ortofoto per l'area
- * dei tile chiesti, costruisce la scena e la renderizza con la stessa pagina e
- * la stessa griglia dei 3D Tiles. Esce in out/bis/<chunk>/.
+ * La scena non si costruisce mai per tutto il chunk: l'ortofoto di 4 km a
+ * 25 cm sarebbe 16.000 px di lato, piu' di quanto una GPU tenga in una
+ * texture. Si lavora a blocchi: 3x3 tile obliqui (colore e profondita'), poi
+ * 4x4 tile dall'alto (quote). Catasto e ortofoto si scaricano su una griglia
+ * fissa e restano in out/opendata-cache, cosi' i blocchi vicini li riusano.
+ * Esce in out/bis/<chunk>/, con lo stesso formato dei render di Google.
  *
- * --tara   stima l'ondulazione del geoide confrontando l'MDT col suolo gia'
- *          ricavato dai render di Google (out/viewer/ground.*), dove c'e'.
+ *   --geoide N   ondulazione del geoide (default: tarata su Ciutat Vella)
+ *   --salta-quote / --solo-quote   per rifare solo una parte
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import url from 'node:url';
-import { buildGrid } from './grid.mjs';
+import { buildGrid, buildNadirGrid } from './grid.mjs';
 import { renderChunk } from './render.mjs';
-import { bboxUtmDeiTile, edificiCatasto, terrenoMdt, ortofoto, costruisciScena, mondoDaUtm, GEOIDE_N,
+import { bboxUtmDeiTile, bboxUtmDaPianta, edificiCatasto, terrenoMdt, ortofoto, costruisciScena,
   osmMonumenti, alzaChiese, alberiDaOrto, volumiExtra } from './opendata.mjs';
 
 const ROOT = path.resolve(path.dirname(url.fileURLToPath(import.meta.url)), '..');
@@ -25,68 +29,76 @@ const flag = (n, d) => { const i = argv.indexOf(`--${n}`); return i === -1 ? d :
 const cfg = JSON.parse(await fs.readFile(path.join(ROOT, 'config/city.json'), 'utf8'));
 const chunkId = flag('chunk', cfg.chunks[0].id);
 const only = flag('only', null)?.split(',') ?? null;
-const passes = flag('passes', 'color,depth').split(',');
+// 50,23 m: tarata confrontando l'MDT dell'IGN col suolo dei render di Google a
+// Ciutat Vella, 1.849 punti, scarto interquartile 0,4 m
+const geoideN = Number(flag('geoide', 50.23));
 const cache = path.join(ROOT, 'out/opendata-cache');
 const t0 = Date.now();
-const log = (m) => console.log(`  [${((Date.now() - t0) / 1000).toFixed(0).padStart(4)}s] ${m}`);
+const log = (m) => console.log(`  [${((Date.now() - t0) / 1000).toFixed(0).padStart(5)}s] ${m}`);
+const riga = (m) => process.stdout.write(`\r  ${m}`.padEnd(72));
 
 const { frame, grid } = buildGrid(cfg, chunkId);
-const tiles = only ? grid.tiles.filter((t) => only.includes(t.id)) : grid.tiles;
-if (!tiles.length) throw new Error('nessun tile');
-const bbox = bboxUtmDeiTile(frame, tiles);
-log(`${tiles.length} tile, area UTM ${bbox.join(', ')}  (${bbox[2] - bbox[0]} x ${bbox[3] - bbox[1]} m)`);
+const nadir = buildNadirGrid(cfg, chunkId);
+const obliqui = only ? grid.tiles.filter((t) => only.includes(t.id)) : grid.tiles;
+if (!obliqui.length) throw new Error('nessun tile');
 
-const terreno = await terrenoMdt(bbox, cache);
-log(`MDT ${terreno.W}x${terreno.H} a ${terreno.cella} m`);
+// OSM una volta sola, per tutta l'area: Overpass non ama le raffiche
+const bboxTutto = bboxUtmDeiTile(frame, obliqui);
+const osm = await osmMonumenti(bboxTutto, cache);
+log(`OSM: ${osm.volumi.length} volumi con altezza, ${osm.chiese.length} chiese`);
 
-let geoideN = Number(flag('geoide', GEOIDE_N));
-if (argv.includes('--tara')) {
-  try {
-    const gj = JSON.parse(await fs.readFile(path.join(ROOT, 'out/viewer/ground.json'), 'utf8'));
-    const gb = new Uint16Array((await fs.readFile(path.join(ROOT, 'out/viewer/ground.bin'))).buffer.slice(0));
-    const diff = [];
-    for (let e = bbox[0]; e < bbox[2]; e += 20) for (let n = bbox[1]; n < bbox[3]; n += 20) {
-      const H = terreno.quota(e, n);
-      const w = mondoDaUtm(frame, e, n, H);           // dove sta in pianta, con N=0
-      const c = Math.round((w[0] - gj.eLo) / gj.stepM), r = Math.round((gj.nHi - w[1]) / gj.stepM);
-      if (c < 0 || r < 0 || c >= gj.cols || r >= gj.rows) continue;
-      const v = gb[r * gj.cols + c];
-      if (v === gj.empty) continue;
-      diff.push(gj.baseM + v / gj.unitsPerMeter - w[2]);
-    }
-    diff.sort((a, b) => a - b);
-    if (diff.length > 50) {
-      geoideN = diff[diff.length >> 1];
-      log(`geoide tarato su ${diff.length} punti: N = ${geoideN.toFixed(2)} m (quartili ${diff[diff.length >> 2].toFixed(2)} / ${diff[(3 * diff.length) >> 2].toFixed(2)})`);
-    } else log(`taratura impossibile (${diff.length} punti), N = ${geoideN}`);
-  } catch (e) { log(`taratura saltata: ${e.message}`); }
+const dirScena = path.join(ROOT, 'out/bis', chunkId, 'scena');
+await fs.mkdir(dirScena, { recursive: true });
+
+/** costruisce e scrive la scena per un bbox; mpp dell'ortofoto a scelta */
+async function scena(bbox, { mpp, alberi = true }) {
+  const terreno = await terrenoMdt(bbox, cache);
+  const parti = await edificiCatasto(bbox, cache, riga);
+  const orto = await ortofoto(bbox, cache, { mpp, onPasso: riga });
+  process.stdout.write('\r'.padEnd(74) + '\r');
+  alzaChiese(parti, osm.chiese);
+  const piante = alberi ? await alberiDaOrto(orto, parti, { quota: terreno.quota }) : [];
+  const s = costruisciScena(frame, { bbox, terreno, parti, orto, geoideN });
+  Object.assign(s, volumiExtra(frame, { osm, alberi: piante, terreno, geoideN, bbox, orto }));
+  await fs.writeFile(path.join(dirScena, 'orto.jpg'), orto.img);
+  await fs.writeFile(path.join(dirScena, 'scena.json'), JSON.stringify({ ...s, ortofoto: 'orto.jpg', bbox, geoideN }));
+  return s;
 }
 
-const parti = await edificiCatasto(bbox, cache, (m) => process.stdout.write(`\r  ${m}`.padEnd(70)));
-process.stdout.write('\n');
-const orto = await ortofoto(bbox, cache, { onPasso: (m) => process.stdout.write(`\r  ${m}`.padEnd(70)) });
-process.stdout.write('\n');
-log(`ortofoto ${orto.W}x${orto.H} px`);
+const blocchi = (tiles, lato) => {
+  const m = new Map();
+  for (const t of tiles) {
+    const k = `${Math.floor(t.col / lato)}_${Math.floor(t.row / lato)}`;
+    if (!m.has(k)) m.set(k, []);
+    m.get(k).push(t);
+  }
+  return [...m.values()];
+};
+const opzioni = { root: ROOT, outDir: 'out/bis', scenaUrl: `/out/bis/${chunkId}/scena/scena.json` };
 
-const osm = await osmMonumenti(bbox, cache);
-const nChiese = alzaChiese(parti, osm.chiese);
-log(`OSM: ${osm.volumi.length} volumi con altezza, ${osm.chiese.length} chiese (${nChiese} corpi del Catasto alzati)`);
-const alberi = await alberiDaOrto(orto, parti, { quota: terreno.quota });
-log(`alberi dall'ortofoto: ${alberi.length}`);
+// --- obliqui: colore e profondita' ---
+if (!argv.includes('--solo-quote')) {
+  const bb = blocchi(obliqui, 3);
+  for (const [i, b] of bb.entries()) {
+    const bbox = bboxUtmDeiTile(frame, b);
+    const s = await scena(bbox, { mpp: 0.25 });
+    log(`blocco ${i + 1}/${bb.length}: ${b.length} tile, ${s.edifici.length} edifici, ${s.monumenti.length} monumenti, ${s.alberi.length} alberi`);
+    const r = await renderChunk(cfg, chunkId, { ...opzioni, only: b.map((t) => t.id), passes: ['color', 'depth'] });
+    const vuoti = r.report.tiles.filter((t) => t.color?.blank).map((t) => t.id);
+    if (vuoti.length) log(`  ATTENZIONE, tile vuoti: ${vuoti.join(' ')}`);
+  }
+}
 
-const scena = costruisciScena(frame, { bbox, terreno, parti, orto, geoideN });
-Object.assign(scena, volumiExtra(frame, { osm, alberi, terreno, geoideN, bbox, orto }));
-log(`scena: ${scena.edifici.length} corpi di fabbrica (${scena.saltati} senza piani fuori terra), ${scena.monumenti.length} volumi OSM, ${scena.alberi.length} alberi, suolo ${scena.suolo.nx}x${scena.suolo.ny}`);
-
-const outBase = path.join(ROOT, 'out/bis', chunkId);
-const dirScena = path.join(outBase, 'scena');
-await fs.mkdir(dirScena, { recursive: true });
-await fs.writeFile(path.join(dirScena, 'orto.jpg'), orto.img);
-await fs.writeFile(path.join(dirScena, 'scena.json'), JSON.stringify({ ...scena, ortofoto: 'orto.jpg', bbox, geoideN }));
-
-const res = await renderChunk(cfg, chunkId, {
-  root: ROOT, outDir: 'out/bis', only: tiles.map((t) => t.id), passes,
-  scenaUrl: `/out/bis/${chunkId}/scena/scena.json`,
-});
-for (const t of res.report.tiles) log(`tile ${t.id}: ${t.color?.blank ? 'VUOTO' : 'ok'}  ${t.ms} ms`);
+// --- dall'alto: quote, senza bisogno di un'ortofoto fine ---
+if (!argv.includes('--salta-quote') && !only) {
+  const bb = blocchi(nadir.tiles, 4);
+  for (const [i, b] of bb.entries()) {
+    const e = [Math.min(...b.map((t) => t.east[0])), Math.max(...b.map((t) => t.east[1]))];
+    const n = [Math.min(...b.map((t) => t.north[0])), Math.max(...b.map((t) => t.north[1]))];
+    const bbox = bboxUtmDaPianta(frame, e, n);
+    await scena(bbox, { mpp: 2, alberi: false });
+    await renderChunk(cfg, chunkId, { ...opzioni, only: [], onlyNadir: b.map((t) => t.id), passes: ['height'] });
+    log(`quote ${i + 1}/${bb.length}: ${b.length} tile`);
+  }
+}
 log(`fatto  ->  out/bis/${chunkId}/`);
